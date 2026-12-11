@@ -157,17 +157,20 @@ test('the PDF opens only one cell and day-wide controls report columns open in b
   assert.deepEqual(dayColumns.item.items.find((item) => item.serviceDate === slot.service_date).openColumns, [1, 2, 3]);
 });
 
-test('the optional fifth column appears in the PDF only for open shifts and supports bookings', async () => {
+test('the PDF keeps occupied fourth and fifth columns in their own cells', async () => {
   const before = await pdfLabels();
   assert.ok(!before.includes('5ª coluna'));
   assert.deepEqual((await open(5)).data.openedPositions, [3, 4, 5]);
+  db.prepare('UPDATE assignments SET position_number=4 WHERE service_slot_id=? AND member_id=1').run(slot.id);
   const position = await fetch(`${url}/${slot.id}/positions/5`, { method: 'PUT',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ memberId: 2, serviceType: 'EXTRAORDINARY' }) });
   assert.equal(position.status, 200);
+  const bookings = db.prepare('SELECT * FROM assignments WHERE service_slot_id=? ORDER BY position_number');
+  const booked = bookings.all(slot.id);
   const after = await pdfLabels();
   assert.equal(after.split('5ª coluna').length - 1, 1);
-  assert.match(after, /Dia · Sgt Outro/);
-  assert.doesNotMatch(after, /Noite · (VAGA|TRANCADA)/);
+  assert.match(after, /4ª coluna5ª coluna/);
+  assert.match(after, /07h00 às 19h00VAGAVAGAVAGASgt TesteSgt Outro19h00 às 07h00/);
   assert.equal(after.split('TRANCADA').length, before.split('TRANCADA').length - 2);
   assert.equal((await close(4)).status, 409);
 
@@ -177,7 +180,8 @@ test('the optional fifth column appears in the PDF only for open shifts and supp
   assert.equal(reduction.status, 409);
   // Reproduce a previous capacity reset without deleting the fifth booking.
   db.prepare('UPDATE service_slots SET current_capacity=2 WHERE id=?').run(slot.id);
-  assert.match(await pdfLabels(), /Dia · Sgt Outro/);
+  assert.match(await pdfLabels(), /07h00 às 19h00VAGAVAGATRANCADASgt TesteSgt Outro19h00 às 07h00/);
+  assert.deepEqual(bookings.all(slot.id), booked);
   assert.equal(db.prepare('SELECT current_capacity FROM service_slots WHERE id=?').get(slot.id).current_capacity, 2);
 });
 
