@@ -6,11 +6,13 @@ import { db, audit, now } from '../../database/index.js';
 import { allow } from '../../middlewares/auth.js';
 import { buildSchedulePdf } from '../../messaging/schedule-pdf.js';
 
+import { capacityAfterColumnChange, maxScheduleColumns, saveDayColumnCapacities } from '../../scheduling/column-capacity.js';
+
 const router = Router();
 const slotSchema = z.object({
   competency_id: z.number().int().positive(), service_date: z.string().date(),
   period: z.enum(['DIURNO', 'NOTURNO']), minimum_required: z.literal(2).default(2),
-  current_capacity: z.number().int().min(2).max(4).default(2)
+  current_capacity: z.number().int().min(2).max(maxScheduleColumns).default(2)
 });
 const listSql = `SELECT s.*,c.name competency_name,COUNT(CASE WHEN a.status='CONFIRMED' THEN 1 END) confirmed_count
   FROM service_slots s JOIN competencies c ON c.id=s.competency_id
@@ -131,7 +133,7 @@ router.get('/pdf', (req, res, next) => {
 router.post('/:slotId/positions/:positionNumber/:action', allow('ADMIN', 'SCHEDULER'), (req, res, next) => {
   try {
     const slotId = z.coerce.number().int().positive().parse(req.params.slotId);
-    const positionNumber = z.coerce.number().int().min(3).max(4).parse(req.params.positionNumber);
+    const positionNumber = z.coerce.number().int().min(3).max(maxScheduleColumns).parse(req.params.positionNumber);
     const action = z.enum(['open', 'close']).parse(req.params.action);
     const input = z.object({ competencyId: z.number().int().positive() }).strict().parse(req.body);
     const result = db.transaction(() => {
@@ -165,7 +167,7 @@ router.post('/:slotId/positions/:positionNumber/:action', allow('ADMIN', 'SCHEDU
 router.put('/:slotId/positions/:positionNumber', allow('ADMIN', 'SCHEDULER'), (req, res, next) => {
   try {
     const slotId = z.coerce.number().int().positive().parse(req.params.slotId);
-    const positionNumber = z.coerce.number().int().min(1).max(4).parse(req.params.positionNumber);
+    const positionNumber = z.coerce.number().int().min(1).max(maxScheduleColumns).parse(req.params.positionNumber);
     const { memberId, serviceType } = z.object({ memberId: z.number().int().positive().nullable(), serviceType: z.enum(['ORDINARY', 'EXTRAORDINARY']).optional() }).parse(req.body);
     const slot = manualSlot(slotId);
     if (positionNumber > slot.current_capacity) return res.status(400).json({ message: 'Esta posição ainda está trancada para o turno selecionado.' });
@@ -204,7 +206,7 @@ router.put('/:slotId/positions/:positionNumber', allow('ADMIN', 'SCHEDULER'), (r
 router.post('/assignments/:id/move', allow('ADMIN', 'SCHEDULER'), (req, res, next) => {
   try {
     const assignmentId = z.coerce.number().int().positive().parse(req.params.id);
-    const input = z.object({ targetSlotId: z.number().int().positive(), targetPosition: z.number().int().min(1).max(4) }).parse(req.body);
+    const input = z.object({ targetSlotId: z.number().int().positive(), targetPosition: z.number().int().min(1).max(maxScheduleColumns) }).parse(req.body);
     const assignment = db.prepare(`SELECT a.*,s.competency_id,s.status AS slot_status,s.homologated_at
       FROM assignments a JOIN service_slots s ON s.id=a.service_slot_id WHERE a.id=? AND a.status='CONFIRMED'`).get(assignmentId);
     if (!assignment) return res.status(404).json({ message: 'Marcação não encontrada.' });
@@ -284,11 +286,9 @@ router.get('/pdf-columns', allow('ADMIN'), (req, res, next) => {
     const competencyId = z.coerce.number().int().positive().parse(req.query.competency_id);
     const dates = db.prepare(`SELECT service_date,MIN(current_capacity) AS capacity FROM service_slots
       WHERE competency_id=? GROUP BY service_date ORDER BY service_date`).all(competencyId);
-    res.json({ item: { competencyId, items: dates.map((row) => {
-      const fourth = row.capacity >= 4;
-      const third = row.capacity >= 3;
-      return { serviceDate: row.service_date, openColumns: [1, 2, ...(third ? [3] : []), ...(fourth ? [4] : [])] };
-    }) } });
+    res.json({ item: { competencyId, items: dates.map((row) => ({
+      serviceDate: row.service_date, openColumns: Array.from({ length: row.capacity }, (_, index) => index + 1)
+    })) } });
   } catch (error) { next(error); }
 });
 
@@ -296,24 +296,28 @@ router.put('/pdf-columns', allow('ADMIN'), async (req, res, next) => {
   try {
     const input = z.object({
       competencyId: z.number().int().positive(),
-      items: z.array(z.object({ serviceDate: z.string().date(), openColumns: z.array(z.number().int().min(1).max(4)) })),
+      items: z.array(z.object({ serviceDate: z.string().date(), openColumns: z.array(z.number().int().min(1).max(maxScheduleColumns)) })).optional(),
+      change: z.object({ action: z.enum(['OPEN', 'CLOSE']), column: z.number().int().min(3).max(maxScheduleColumns),
+        dates: z.array(z.string().date()).min(1) }).optional(),
       deleteOccupied: z.boolean().optional().default(false)
-    }).parse(req.body);
-    const validDates = new Set(db.prepare('SELECT DISTINCT service_date FROM service_slots WHERE competency_id=?').all(input.competencyId).map((row) => row.service_date));
-    if (input.items.some((item) => !validDates.has(item.serviceDate))) return res.status(400).json({ message: 'Uma das datas não pertence ao mês selecionado.' });
-    const normalized = input.items.map((item) => {
-      const selected = new Set(item.openColumns);
-      const fourth = selected.has(4);
-      const third = selected.has(3) || fourth;
-      const capacity = fourth ? 4 : third ? 3 : 2;
-      return { serviceDate: item.serviceDate, third, fourth, capacity, openColumns: [1, 2, ...(third ? [3] : []), ...(fourth ? [4] : [])] };
-    });
-    const requestedCapacity = new Map(normalized.map((item) => [item.serviceDate, item.capacity]));
-    const occupiedAssignments = db.prepare(`SELECT a.id,a.position_number,m.rank,m.operational_name,s.service_date,s.period
+    }).refine(({ items, change }) => Boolean(items) !== Boolean(change)).parse(req.body);
+    const slots = db.prepare('SELECT id,service_date,current_capacity FROM service_slots WHERE competency_id=? ORDER BY service_date,id').all(input.competencyId);
+    const validDates = new Set(slots.map((slot) => slot.service_date));
+    const targets = input.change?.dates ?? input.items.map((item) => item.serviceDate);
+    if (targets.some((date) => !validDates.has(date))) return res.status(400).json({ message: 'Uma das datas não pertence ao mês selecionado.' });
+    const targetsSet = new Set(targets);
+    const requestedCapacity = new Map(input.items?.map((item) => [item.serviceDate, Math.max(2, ...item.openColumns)]));
+    const changes = slots.filter((slot) => targetsSet.has(slot.service_date)).map((slot) => ({
+      ...slot, capacity: input.change
+        ? capacityAfterColumnChange(slot.current_capacity, input.change.action, input.change.column)
+        : requestedCapacity.get(slot.service_date)
+    }));
+    const capacityBySlot = new Map(changes.map((slot) => [slot.id, slot.capacity]));
+    const occupiedAssignments = db.prepare(`SELECT a.id,a.service_slot_id,a.position_number,m.rank,m.operational_name,s.service_date,s.period
       FROM assignments a JOIN service_slots s ON s.id=a.service_slot_id JOIN members m ON m.id=a.member_id
       WHERE s.competency_id=? AND a.status='CONFIRMED' ORDER BY s.service_date,s.period,a.position_number`)
       .all(input.competencyId)
-      .filter((assignment) => assignment.position_number > (requestedCapacity.get(assignment.service_date) ?? 4));
+      .filter((assignment) => assignment.position_number > (capacityBySlot.get(assignment.service_slot_id) ?? maxScheduleColumns));
     if (occupiedAssignments.length && !input.deleteOccupied) {
       return res.status(409).json({
         code: 'COLUMN_POSITIONS_OCCUPIED',
@@ -328,28 +332,16 @@ router.put('/pdf-columns', allow('ADMIN'), async (req, res, next) => {
       });
     }
     const stamp = now();
-    db.transaction(() => {
+    const items = db.transaction(() => {
       if (input.deleteOccupied) {
         const removeAssignment = db.prepare('DELETE FROM assignments WHERE id=?');
         for (const assignment of occupiedAssignments) removeAssignment.run(assignment.id);
       }
-      const save = db.prepare(`INSERT INTO schedule_pdf_column_releases
-        (competency_id,service_date,third_column_open,fourth_column_open,updated_by,updated_at)
-        VALUES (?,?,?,?,?,?) ON CONFLICT(competency_id,service_date) DO UPDATE SET
-        third_column_open=excluded.third_column_open,fourth_column_open=excluded.fourth_column_open,
-        updated_by=excluded.updated_by,updated_at=excluded.updated_at`);
-      const remove = db.prepare('DELETE FROM schedule_pdf_column_releases WHERE competency_id=? AND service_date=?');
-      const updateCapacity = db.prepare(`UPDATE service_slots SET minimum_required=2,normal_capacity=2,current_capacity=?,updated_at=?
-        WHERE competency_id=? AND service_date=?`);
-      for (const item of normalized) {
-        if (item.third || item.fourth) save.run(input.competencyId, item.serviceDate, Number(item.third), Number(item.fourth), req.user.id, stamp);
-        else remove.run(input.competencyId, item.serviceDate);
-        updateCapacity.run(item.capacity, stamp, input.competencyId, item.serviceDate);
-      }
+      return saveDayColumnCapacities(input.competencyId, changes, req.user.id, stamp);
     })();
     audit({ userId: req.user.id, action: 'UPDATE_PDF_COLUMNS', entityType: 'SCHEDULE_PDF', entityId: String(input.competencyId),
-      before: { removedAssignments: input.deleteOccupied ? occupiedAssignments : [] }, after: normalized, req });
-    res.json({ item: { competencyId: input.competencyId, items: normalized.map(({ serviceDate, openColumns }) => ({ serviceDate, openColumns })) } });
+      before: { removedAssignments: input.deleteOccupied ? occupiedAssignments : [] }, after: items, req });
+    res.json({ item: { competencyId: input.competencyId, items } });
   } catch (error) { next(error); }
 });
 
@@ -363,7 +355,7 @@ router.post('/generate-range', allow('ADMIN', 'SCHEDULER'), (req, res, next) => 
     const input = z.object({
       competency_id: z.number().int().positive(), starts_on: z.string().date(), ends_on: z.string().date(),
       periods: z.array(z.enum(['DIURNO', 'NOTURNO'])).min(1), minimum_required: z.literal(2).default(2),
-      current_capacity: z.number().int().min(2).max(4).default(2)
+      current_capacity: z.number().int().min(2).max(maxScheduleColumns).default(2)
     }).parse(req.body);
     if (dayjs(input.ends_on).isBefore(input.starts_on)) return res.status(400).json({ message: 'A data final deve ser posterior à inicial.' });
     let created = 0;
@@ -393,7 +385,7 @@ router.patch('/:id', allow('ADMIN', 'SCHEDULER'), (req, res, next) => {
 router.post('/capacity/bulk-update', allow('ADMIN', 'APPROVING_AUTHORITY'), (req, res, next) => {
   try {
     const input = z.object({
-      slotIds: z.array(z.number().int().positive()).min(1), newCapacity: z.number().int().min(2).max(4),
+      slotIds: z.array(z.number().int().positive()).min(1), newCapacity: z.number().int().min(2).max(maxScheduleColumns),
       authorityName: z.string().min(2), authorizationReference: z.string().min(2), reason: z.string().min(5)
     }).parse(req.body);
     db.transaction(() => {

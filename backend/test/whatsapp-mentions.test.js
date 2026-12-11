@@ -796,6 +796,22 @@ test('returning a member from vacation by natural WhatsApp command regenerates t
   assert.ok(replies.some((reply) => reply.document && reply.mimetype === 'application/pdf'));
 });
 
+test('WhatsApp opens the fifth column on selected dates and closes it with the fourth', async () => {
+  setting.run('whatsapp_admin_member_ids', '[1]', stamp);
+  const capacities = (day) => db.prepare('SELECT DISTINCT current_capacity FROM service_slots WHERE competency_id=? AND service_date=?')
+    .all(competency.id, `${futureYear}-09-${day}`).map(row => row.current_capacity);
+  await receive('@Escalante abrir quinta coluna dias 17 e 18', [bot]);
+  assert.deepEqual(capacities(17), [5]);
+  assert.deepEqual(capacities(18), [5]);
+  assert.deepEqual(capacities(19), [2]);
+  await receive('/abrir 3 coluna dia 17', []);
+  assert.deepEqual(capacities(17), [5]);
+  await receive('/fechar quarta coluna dia 17', []);
+  assert.deepEqual(capacities(17), [3]);
+  await receive('/fechar 5 colina dia 18', []);
+  assert.deepEqual(capacities(18), [4]);
+});
+
 test('a configured administrator can open the fourth column on one date only', async () => {
   setting.run('whatsapp_admin_member_ids', '[1]', stamp);
 

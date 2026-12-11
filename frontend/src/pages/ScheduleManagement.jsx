@@ -86,9 +86,9 @@ export default function ScheduleManagement() {
       } : current);
       setOpening(null);
       const closing = context.action === 'close';
-      const extra = closing
-        ? response.data.closedPositions.includes(4) && context.position === 3 ? ' A 4ª coluna também foi fechada neste turno.' : ''
-        : response.data.openedPositions.includes(3) && context.position === 4 ? ' A 3ª coluna também foi aberta neste turno.' : '';
+      const affected = (closing ? response.data.closedPositions : response.data.openedPositions)
+        .filter((position) => position !== context.position);
+      const extra = affected.length ? ` ${closing ? 'Também fechou' : 'Também abriu'} neste turno: ${affected.map((position) => `${position}ª`).join(', ')}.` : '';
       setMonthFeedback(`${scheduleContext(context.month, context.slot, context.position)}: vaga ${closing ? 'fechada' : 'aberta'}.${extra}`);
       await refresh();
     },
@@ -185,23 +185,28 @@ export default function ScheduleManagement() {
         }}><option value="">Escolha uma data</option>{days.map((day) => <option value={day.date} key={day.date}>{dateLabel(day.date)}</option>)}</select></label>
       </div>
       <div className="roster-days">
-        {days.map((day) => <section className="roster-day" key={day.date} aria-labelledby={`roster-day-${day.date}`}>
+        {days.map((day) => {
+          const hasFifth = day.DIURNO?.current_capacity >= 5 || day.NOTURNO?.current_capacity >= 5;
+          const columns = hasFifth ? [1, 2, 3, 4, 5] : [1, 2, 3, 4];
+          return <section className="roster-day" key={day.date} aria-labelledby={`roster-day-${day.date}`}>
           <h3 className="roster-date" id={`roster-day-${day.date}`} tabIndex={-1}>
             <time dateTime={day.date}>{day.date.slice(8, 10)}<span>/{day.date.slice(5, 7)}</span></time>
             <span className="roster-date-detail"><strong>{new Date(`${day.date}T00:00`).toLocaleDateString('pt-BR', { weekday: 'long' })}</strong><span>{new Date(`${day.date}T00:00`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}</span></span>
           </h3>
-          <div className="roster-columns">{[1, 2, 3, 4].map((position) => <section className="roster-column" key={position} aria-label={`${position}ª coluna de ${dateLabel(day.date)}`}>
+          <div className={`roster-columns${hasFifth ? ' has-fifth-column' : ''}`}>
+          {columns.map((position) => <section className="roster-column" key={position} aria-label={`${position}ª coluna de ${dateLabel(day.date)}`}>
             <h4 className="roster-column-title">{position}ª coluna</h4>
             <div className="roster-column-shifts">{['DIURNO', 'NOTURNO'].map((period) => {
             const slot = day[period];
-            if (!slot) return null;
+            if (!slot || (position === 5 && slot.current_capacity < 5)) return null;
             const isDay = period === 'DIURNO';
             const assignment = slot.assignments?.find((item) => item.positionNumber === position);
             const locked = position > Number(slot.current_capacity);
+            const canOpen = slot.status === 'OPEN' && !slot.homologated_at && schedule.competency.status !== 'HOMOLOGATED';
             return <section className={`roster-shift ${isDay ? 'roster-shift-day' : 'roster-shift-night'}`} key={slot.id} aria-label={`${dateLabel(day.date)} · ${periodLabel(period)}`}>
               <div className="roster-shift-heading"><span className="roster-shift-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{isDay ? <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" /></> : <path d="M20.8 13.2A9 9 0 0 1 10.8 3.1 9 9 0 1 0 20.8 13.2Z" />}</svg></span><h5>{isDay ? 'Dia' : 'Noite'}<span>{isDay ? '07h às 19h' : '19h às 07h'}{!isDay && <small>do dia seguinte</small>}</span></h5></div>
               <ScheduleCell slot={slot} position={position} assignment={assignment} locked={locked} editable={editable} actionPending={actionPending}
-                  canOpen={slot.status === 'OPEN' && !slot.homologated_at && schedule.competency.status !== 'HOMOLOGATED'}
+                  canOpen={canOpen}
                   onOpen={() => { openPosition.reset(); setOpening({ slot, position, month: schedule.competency.name, competencyId: Number(competencyId) }); }}
                   onClose={() => { openPosition.reset(); setOpening({ slot, position, month: schedule.competency.name, competencyId: Number(competencyId), action: 'close' }); }}
                   onAdd={() => openEditor(slot, position)} onReplace={() => openEditor(slot, position, assignment)}
@@ -209,10 +214,13 @@ export default function ScheduleManagement() {
                   onObservation={() => { saveObservation.reset(); setObserving({ slot, position, assignment, month: schedule.competency.name }); }}
                   onToggleType={() => { changeServiceType.reset(); setReview({ kind: 'TYPE', slot, position, assignment, month: schedule.competency.name,
                     payload: { assignmentId: assignment.id, assignment, serviceType: assignment.serviceType === 'ORDINARY' ? 'EXTRAORDINARY' : 'ORDINARY' } }); }} typePending={changeServiceType.isPending} />
+              {position === 4 && slot.current_capacity < 5 && editable && canOpen && <button type="button" className="table-button" disabled={actionPending}
+                onClick={() => { openPosition.reset(); setOpening({ slot, position: 5, month: schedule.competency.name, competencyId: Number(competencyId) }); }}>Abrir 5ª coluna</button>}
             </section>;
             })}</div>
           </section>)}</div>
-        </section>)}</div>
+        </section>;
+        })}</div>
       {!days.length && <p className="empty-table">Não há horários preparados neste mês.</p>}
     </section>}
 
@@ -222,10 +230,10 @@ export default function ScheduleManagement() {
       <ScheduleChangeNotice month={opening.month} slot={opening.slot} position={opening.position} />
       {opening.action === 'close' ? <>
         <p>A vaga vazia ficará trancada somente nesta data e neste turno.</p>
-        {opening.position === 3 && Number(opening.slot.current_capacity) >= 4 && <p>A 4ª coluna depende da 3ª e também será fechada neste turno. As duas precisam estar vazias; se houver militar marcado, o fechamento será bloqueado.</p>}
+        {opening.position < Number(opening.slot.current_capacity) && <p>As colunas seguintes também serão fechadas neste turno. Todas as vagas afetadas precisam estar vazias.</p>}
       </> : <>
         <p>A vaga será liberada somente nesta data e neste turno. Depois, use <strong>Adicionar</strong> para escolher o militar.</p>
-        {opening.position === 4 && Number(opening.slot.current_capacity) < 3 && <p>A 4ª coluna depende da 3ª. As duas serão abertas somente neste turno.</p>}
+        {opening.position > Number(opening.slot.current_capacity) + 1 && <p>A abertura também inclui as colunas anteriores que estiverem fechadas neste turno.</p>}
       </>}
     </ConfirmationDialog>}
 

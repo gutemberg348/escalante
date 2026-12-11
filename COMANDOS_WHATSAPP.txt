@@ -231,7 +231,7 @@ Somente "12h" não define o turno; escreva dia ou noite.
    livre. Militar de férias ou licença continua participando da fila, pois pode
    marcar serviços extras. Quem estiver afastado, desativado ou não
    autorizado continuará aparecendo no /cronograma, mas será ignorado na fila.
-   Para a 3ª ou a 4ª coluna, abra a coluna antes de enviar a lista.
+   Para a 3ª, 4ª ou 5ª coluna, abra a coluna antes de enviar a lista.
 
    /escala
    Envia o PDF do mês ativo.
@@ -579,7 +579,7 @@ onde o pedido foi feito e confirmado. Nos outros grupos, peça /escala ou
 automaticamente; envie o comando de início com a data e a coluna.
 
 
-4. ABRIR A 3ª OU A 4ª COLUNA
+4. ABRIR A 3ª, 4ª OU 5ª COLUNA
 ----------------------------
 
 Somente administradores selecionados no painel WhatsApp podem usar estes comandos.
@@ -590,12 +590,14 @@ Abrir no mês inteiro:
    @Escalante destrancar coluna 4
    /abrir 3ª coluna no mês inteiro
    /abrir 4ª coluna no mês inteiro
+   /abrir 5 coluna
 
 Abrir somente em datas específicas:
    @Escalante abrir 3ª coluna dia 17
    @Escalante liberar 4ª coluna hoje
    @Escalante abrir quarta coluna dias 17 e 18
    /abrir 4ª coluna somente dias 5, 10 e 20
+   @Escalante abrir quinta coluna dias 17 e 18
 
 Escolher o mês na própria mensagem:
    @Escalante abrir 3 coluna do mês que vem
@@ -605,6 +607,7 @@ Escolher o mês na própria mensagem:
    /abrir 4 coluna próximo mês
    /abrir 4ª coluna dia 17 no mês 11/2026
    @Escalante abrir quarta coluna mês que vem menos dias 17 e 18
+   @Escalante abrir quinta coluna no próximo mês exceto dia 17
 
 Pode usar "próximo mês", "mês que vem", "mês q vem", "mês seguinte", o nome
 do mês ou "mês 11". O erro comum "proximi mes" também é aceito.
@@ -631,13 +634,16 @@ em todos os dias" abrem a coluna no mês inteiro.
 Variações aceitas para a coluna:
    3, 3ª, terceira
    4, 4ª, quarta
+   5, 5ª, quinta
    coluna ou posição
 
 A 4ª coluna depende da 3ª. Ao abrir a 4ª, a 3ª permanece ou também fica aberta.
+Ao abrir a 5ª, a 3ª e a 4ª também ficam abertas nesses dias.
+A 5ª coluna aparece no painel e no PDF apenas nos turnos liberados.
 Abrir uma coluna não inicia a fila. Depois, envie o cronograma com data e coluna.
 
 
-5. FECHAR A 3ª OU A 4ª COLUNA
+5. FECHAR A 3ª, 4ª OU 5ª COLUNA
 -----------------------------
 
 Somente administradores selecionados no painel WhatsApp podem usar estes comandos.
@@ -653,6 +659,7 @@ Fechar somente em datas específicas:
    @Escalante trancar coluna 3 hoje
    @Escalante fechar quarta coluna dias 17 e 18
    /fechar 4ª coluna somente dias 5, 10 e 20
+   @Escalante fechar quinta coluna dia 17
 
 Fechar escolhendo outro mês na própria mensagem:
    @Escalante fechar terceira coluna dia 5 do mês que vem
@@ -686,7 +693,7 @@ próximos comandos, use /escala zap MM/AAAA. /escala MM/AAAA só consulta o PDF.
 Se o fechamento pedir EXCLUA, copie a frase completa: ela já contém o mês
 correto, mesmo que outra escala esteja selecionada.
 
-Ao fechar a 3ª coluna, a 4ª também será fechada nos mesmos dias.
+Fechar a 3ª também fecha a 4ª e a 5ª. Fechar a 4ª também fecha a 5ª.
 EXCLUA remove as marcações que ocupam as posições fechadas; use somente depois
 de conferir o aviso mostrado pelo bot.
 

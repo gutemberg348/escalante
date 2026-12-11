@@ -118,7 +118,7 @@ export async function startColumnMarkingRound({ competencyId, column, userId = n
   if (useSavedSchedule) {
     if (!competency.generated_at || competency.status === 'HOMOLOGATED') return { started: false, reason: 'Escolha uma escala já gerada e não homologada para iniciar a fila.' };
     if (db.prepare('SELECT 1 FROM marking_turns WHERE active=1 LIMIT 1').get()) return { started: false, reason: 'Já existe uma fila aberta ou programada. Consulte /cronograma. Para substituir a fila, use iniciar cronograma com data e coluna.' };
-    if (![2, 3, 4].includes(column)) return { started: false, reason: 'Coluna inválida no cronograma.' };
+    if (![2, 3, 4, 5].includes(column)) return { started: false, reason: 'Coluna inválida no cronograma.' };
     if (column > 2 && !db.prepare('SELECT 1 FROM service_slots WHERE competency_id=? AND current_capacity>=? LIMIT 1').get(competency.id, column)) {
       return { started: false, reason: `A ${column}ª coluna ainda não está aberta nesse mês.` };
     }

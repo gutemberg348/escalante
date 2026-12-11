@@ -12,6 +12,8 @@ import { sendGroupDocument } from './whatsapp-delivery.js';
 import { isUndoCommand, recordWhatsAppCommand, undoLastWhatsAppCommand } from './command-history.js';
 import { applyVacationToCompetency } from '../scheduling/member-status.js';
 import { regenerateOrdinaryAssignments, previewMonthGeneration } from '../scheduling/monthly.js';
+import { capacityAfterColumnChange, saveDayColumnCapacities } from '../scheduling/column-capacity.js';
+
 export { parseNaturalChoices } from './marking-choices.js';
 
 const authDirectory = path.resolve(path.dirname(env.DATABASE_PATH), 'whatsapp-auth');
@@ -529,8 +531,8 @@ function parseActiveMarkingRequest(text) {
 
 const columnOpenActionPattern = /\b(?:ABRIR|ABRA|ABRE|LIBERAR|LIBERE|LIBERA|DESTRANCAR|DESTRANQUE)\b/;
 const columnCloseActionPattern = /\b(?:FECHAR|FECHE|FECHA|TRANCAR|TRANQUE|TRANCA)\b/;
-const columnAfterNumberPattern = /\b(?:(?:3|4)\s*(?:A|ª)?|TERCEIRA|QUARTA)\s*(?:COLUNA|POSICAO)(?=\s|[,.]|$)/;
-const columnBeforeNumberPattern = /\b(?:COLUNA|POSICAO)\s*(?:(?:3|4)\s*(?:A|ª)?|TERCEIRA|QUARTA)(?=\s|[,.]|$)/;
+const columnAfterNumberPattern = /\b(?:[345]\s*(?:A|ª)?|TERCEIRA|QUARTA|QUINTA)\s*(?:COLUNA|COLINA|POSICAO)(?=\s|[,.]|$)/;
+const columnBeforeNumberPattern = /\b(?:COLUNA|COLINA|POSICAO)\s*(?:[345]\s*(?:A|ª)?|TERCEIRA|QUARTA|QUINTA)(?=\s|[,.]|$)/;
 const markingScheduleWordPattern = /\b(?:CRONOGRAMA|CONROGRAMA|CRONOGAMA|CRONOGRMA)\b/;
 const markingScheduleStartPattern = /\b(?:INICIAR|INICIE|INICIA|INICIANDO|INICIO|REINICIAR|REINICIE|REINICIA|COMECA|COMECAR|COMECE|COMECANDO|RECOMECA|RECOMECAR|RECOMECE|DAR\s+INICIO)\b/;
 const markingScheduleStopPattern = /\b(?:PARAR|PARE|ENCERRAR|ENCERRE|FINALIZAR|FINALIZE|INTERROMPER|INTERROMPA|CANCELAR|CANCELE)\b/;
@@ -540,7 +542,7 @@ function parseMarkingScheduleCommand(value) {
   const normalized = normalizeMentionLabel(value).replace(/^\/+\s*/, '');
   if (freeMarkingPattern.test(normalized)) return { action: 'STOP' };
   const savedStart = normalized.match(/^(?:(?:INICIAR|INICIE|INICIA|COMECAR|COMECA|COMECE|DAR\s+INICIO)\s+(?:A\s+)?)?MARCACAO(?:\s+(.+?))?[.!?]*$/);
-  if (savedStart && !/\b(?:DIA|COLUNA|POSICAO)\b|\d{1,2}\/\d{1,2}\/20\d{2}/.test(savedStart[1] || '')) {
+  if (savedStart && !/\b(?:DIA|COLUNA|COLINA|POSICAO)\b|\d{1,2}\/\d{1,2}\/20\d{2}/.test(savedStart[1] || '')) {
     return { action: 'START_SAVED', monthSelector: savedStart[1]?.replace(/\bDEZEBRO\b/g, 'DEZEMBRO') || null };
   }
   if (/^(?:INICIAR|INICIE|INICIA|COMECAR|COMECA|COMECE|DAR\s+INICIO)\s+(?:A\s+)?MARCACAO\b/.test(normalized)) return { action: 'START' };
@@ -552,7 +554,7 @@ function parseMarkingScheduleCommand(value) {
 
 function parseMarkingScheduleStartDetails(value, competency) {
   const normalized = normalizeMentionLabel(value).replace(/[ªº]/g, 'A');
-  const columnMatch = normalized.match(/\b([234])\s*A?\s*(?:COLUNA|POSICAO)\b/);
+  const columnMatch = normalized.match(/\b([2345])\s*A?\s*(?:COLUNA|COLINA|POSICAO)\b/);
   if (!columnMatch) return { error: 'Informe a coluna. Exemplo: *iniciar cronograma dia 25/09/2026, 2ª coluna*.' };
   const completeDate = normalized.match(/\b([0-3]?\d)\/(0?\d|1[0-2])\/(20\d{2})\b/);
   const shortDate = !completeDate ? normalized.match(/\b([0-3]?\d)\/(0?\d|1[0-2])\b/) : null;
@@ -603,9 +605,9 @@ export function parseMarkingSchedulePlan(value) {
   const heading = normalized.match(/\bESCALA\s+DE\s+([A-Z]+)(?:\s+DE\s+(20\d{2}))?/);
   if (!heading || !schedulePlanStartPattern.test(normalized)) return null;
   const month = commandMonthNames.indexOf(heading[1]) + 1;
-  const columnMatch = normalized.match(/\b([234])\s*(?:A|ª)?\s+COLUNA\b/);
+  const columnMatch = normalized.match(/\b([2345])\s*(?:A|ª)?\s+COLUNA\b/);
   if (!month) return { error: 'Não reconheci o mês informado no cronograma.' };
-  if (!columnMatch) return { error: 'Informe no cronograma se a fila é da 2ª, 3ª ou 4ª coluna.' };
+  if (!columnMatch) return { error: 'Informe no cronograma se a fila é da 2ª, 3ª, 4ª ou 5ª coluna.' };
 
   let currentDate = null;
   const entries = [];
@@ -650,7 +652,8 @@ function parseColumnCommand(value) {
   const actionMatch = openMatch ?? closeMatch;
   const columnMatch = normalized.match(columnAfterNumberPattern) ?? normalized.match(columnBeforeNumberPattern);
   if (!actionMatch || !columnMatch) return null;
-  const column = /(?:4|QUARTA)/.test(columnMatch[0]) ? 4 : 3;
+  const column = /[345]/.test(columnMatch[0]) ? Number(columnMatch[0].match(/[345]/)[0])
+    : ['TERCEIRA', 'QUARTA', 'QUINTA'].findIndex((name) => columnMatch[0].includes(name)) + 3;
   const forceDelete = /\bEXCLUA\b/.test(normalized);
   const selection = normalized
     .replace(actionMatch[0], ' ')
@@ -706,7 +709,7 @@ async function applyColumnCommand(request, requestedBy) {
   const administrator = db.prepare(`SELECT id FROM users WHERE role='ADMIN' AND active=1 ORDER BY id LIMIT 1`).get();
   if (!administrator) return 'Administrador do sistema não encontrado.';
   const placeholders = targetDates.map(() => '?').join(',');
-  const newCapacity = request.column === 4 ? 3 : 2;
+  const newCapacity = request.column - 1;
   const assignmentsToRemove = request.action === 'CLOSE'
     ? db.prepare(`SELECT a.id,a.position_number,m.rank,m.operational_name,s.service_date,s.period
         FROM assignments a JOIN service_slots s ON s.id=a.service_slot_id JOIN members m ON m.id=a.member_id
@@ -742,38 +745,16 @@ Para excluir essas marcações e fechar, envie:
 *@Escalante fechar ${request.column}ª coluna ${canonicalDates} no mês ${String(competency.month).padStart(2, '0')}/${competency.year} EXCLUA*`;
   }
 
-  const previous = new Map(db.prepare(`SELECT service_date,third_column_open,fourth_column_open
-    FROM schedule_pdf_column_releases WHERE competency_id=?`).all(competency.id).map((row) => [row.service_date, row]));
-  const resultingColumns = [];
-  db.transaction(() => {
+  const slots = db.prepare(`SELECT id,service_date,current_capacity FROM service_slots
+    WHERE competency_id=? AND service_date IN (${placeholders}) ORDER BY service_date,id`)
+    .all(competency.id, ...targetDates)
+    .map((slot) => ({ ...slot, capacity: capacityAfterColumnChange(slot.current_capacity, request.action, request.column) }));
+  const resultingColumns = db.transaction(() => {
     if (request.action === 'CLOSE' && request.forceDelete) {
       const remove = db.prepare('DELETE FROM assignments WHERE id=?');
       for (const assignment of assignmentsToRemove) remove.run(assignment.id);
     }
-    const save = db.prepare(`INSERT INTO schedule_pdf_column_releases
-      (competency_id,service_date,third_column_open,fourth_column_open,updated_by,updated_at)
-      VALUES (?,?,?,?,?,?) ON CONFLICT(competency_id,service_date) DO UPDATE SET
-      third_column_open=excluded.third_column_open,fourth_column_open=excluded.fourth_column_open,
-      updated_by=excluded.updated_by,updated_at=excluded.updated_at`);
-    const removeRelease = db.prepare('DELETE FROM schedule_pdf_column_releases WHERE competency_id=? AND service_date=?');
-    const updateCapacity = db.prepare(`UPDATE service_slots SET current_capacity=?,updated_at=?
-      WHERE competency_id=? AND service_date=?`);
-    const stamp = now();
-    for (const serviceDate of targetDates) {
-      const before = previous.get(serviceDate);
-      let third = Boolean(before?.third_column_open || before?.fourth_column_open);
-      let fourth = Boolean(before?.fourth_column_open);
-      if (request.action === 'OPEN') {
-        if (request.column === 3) third = true;
-        else { third = true; fourth = true; }
-      } else if (request.column === 4) fourth = false;
-      else { third = false; fourth = false; }
-      const capacity = fourth ? 4 : third ? 3 : 2;
-      if (third || fourth) save.run(competency.id, serviceDate, Number(third), Number(fourth), administrator.id, stamp);
-      else removeRelease.run(competency.id, serviceDate);
-      updateCapacity.run(capacity, stamp, competency.id, serviceDate);
-      resultingColumns.push({ serviceDate, third, fourth, capacity });
-    }
+    return saveDayColumnCapacities(competency.id, slots, administrator.id, now());
   })();
   audit({ userId: administrator.id, action: `WHATSAPP_${request.action}_COLUMN`, entityType: 'SCHEDULE_PDF', entityId: competency.id,
     before: { assignmentsToRemove }, after: { column: request.column, dates: targetDates, excludedDays: request.excludedDays, resultingColumns },
@@ -1201,11 +1182,11 @@ Também aceita *licença*, *afastado* e *desativado*.
 
 Colunas: somente administradores selecionados no painel → WhatsApp → Administradores da escala no WhatsApp.
 *@Escalante abrir 3ª coluna* - abre no mês inteiro
-*@Escalante abrir 4ª coluna dia 17* - abre somente nessa data
+*@Escalante abrir quinta coluna dias 17 e 18* - abre a 5ª nessas datas
 *@Escalante abrir terceira coluna dia 5 do mês que vem* - altera o próximo mês
 */abrir 3 coluna mês 11* - abre no mês informado, sem trocar a seleção
 *@Escalante abrir 4ª coluna exceto dias 17 e 18* - abre nos demais dias
-*@Escalante fechar 4ª coluna dia 17* - fecha se a posição estiver vazia
+*@Escalante fechar 5ª coluna dia 17* - fecha se a posição estiver vazia
 *@Escalante fechar quarta coluna mês que vem menos dias 17 e 18* - fecha nos demais dias desse mês
 Se houver marcações, o bot não fecha e pede uma confirmação terminada em *EXCLUA*.
 

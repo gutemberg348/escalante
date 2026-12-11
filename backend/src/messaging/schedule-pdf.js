@@ -59,6 +59,11 @@ export function buildSchedulePdf({ competency, slots }) {
     const tableWidth = document.page.width - 40;
     const columnWidths = [27, 31, 74, 106, 106, 105.5, 105.5];
     const columnTitles = ['Dia', 'Sem.', 'Período', '1ª posição', '2ª posição', '3ª coluna', '4ª coluna'];
+    if (slots.some((slot) => slot.current_capacity >= 5)) {
+      columnTitles.push('5ª coluna');
+      const dutyWidth = (tableWidth - columnWidths[0] - columnWidths[1] - columnWidths[2]) / 5;
+      columnWidths.splice(3, 4, ...Array(5).fill(dutyWidth));
+    }
     const assignmentCells = assignmentCellsBySlot(competency.id);
     const updatedAt = dayjs().format('DD/MM/YYYY [às] HH:mm');
 
@@ -112,6 +117,7 @@ export function buildSchedulePdf({ competency, slots }) {
           openThird ? (names[2] ?? 'VAGA') : 'TRANCADA',
           openFourth ? (names[3] ?? 'VAGA') : 'TRANCADA'
         ];
+        if (slot.current_capacity >= 5) values.push(names[4] ?? 'VAGA');
         const periodY = rowY + rowHeight * periodIndex;
         x = tableX + columnWidths[0] + columnWidths[1];
         for (let column = 0; column < values.length; column += 1) {

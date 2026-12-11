@@ -105,7 +105,7 @@ test('opening the fourth column includes the third only in that shift and repeat
 test('other roles and invalid or mismatched requests cannot open a vacancy', async () => {
   const before = slots();
   for (const role of ['SYSTEM_OPERATOR', 'APPROVING_AUTHORITY']) assert.equal((await open(3, role)).status, 403);
-  for (const position of [0, 1, 2, 5, 'invalid']) assert.equal((await open(position)).status, 400);
+  for (const position of [0, 1, 2, 6, 'invalid']) assert.equal((await open(position)).status, 400);
   assert.equal((await open(3, 'ADMIN', 999999)).status, 404);
   for (const body of [{}, { competencyId: '1' }, { competencyId: competency.id, current_capacity: 4 }]) assert.equal((await open(3, 'ADMIN', slot.id, body)).status, 400);
   assert.equal((await open(3, 'ADMIN', slot.id, { competencyId: otherMonth.id })).status, 409);
@@ -153,6 +153,30 @@ test('the PDF opens only one cell and day-wide controls report columns open in b
   await open(3, 'ADMIN', night.id);
   dayColumns = await fetch(`${url}/pdf-columns?competency_id=${competency.id}`).then((r) => r.json());
   assert.deepEqual(dayColumns.item.items.find((item) => item.serviceDate === slot.service_date).openColumns, [1, 2, 3]);
+});
+
+test('the optional fifth column appears in the PDF only for open shifts and supports bookings', async () => {
+  const before = await pdfLabels();
+  assert.ok(!before.includes('5ª coluna'));
+  assert.deepEqual((await open(5)).data.openedPositions, [3, 4, 5]);
+  const position = await fetch(`${url}/${slot.id}/positions/5`, { method: 'PUT',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ memberId: 2, serviceType: 'EXTRAORDINARY' }) });
+  assert.equal(position.status, 200);
+  const after = await pdfLabels();
+  assert.match(after, /5ª coluna/);
+  assert.match(after, /Sgt Outro/);
+  assert.equal(after.split('TRANCADA').length, before.split('TRANCADA').length - 2);
+  assert.equal((await close(4)).status, 409);
+});
+
+test('a day-wide opening of the third column preserves an individually opened fifth column', async () => {
+  await open(5);
+  const response = await fetch(`${url}/pdf-columns`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ competencyId: competency.id, change: { action: 'OPEN', column: 3, dates: [slot.service_date] } }) });
+  assert.equal(response.status, 200);
+  const capacity = db.prepare('SELECT current_capacity FROM service_slots WHERE id=?');
+  assert.equal(capacity.get(slot.id).current_capacity, 5);
+  assert.equal(capacity.get(night.id).current_capacity, 3);
 });
 
 test('day-wide opening and closing still apply to both shifts after an individual opening', async () => {
@@ -228,7 +252,7 @@ test('close enforces permissions, month, column range and slot/month state', asy
   await open(4);
   const before = slots();
   for (const role of ['SYSTEM_OPERATOR', 'APPROVING_AUTHORITY']) assert.equal((await close(4, role)).status, 403);
-  for (const position of [0, 1, 2, 5, 'invalid']) assert.equal((await close(position)).status, 400);
+  for (const position of [0, 1, 2, 6, 'invalid']) assert.equal((await close(position)).status, 400);
   assert.equal((await close(4, 'ADMIN', 999999)).status, 404);
   for (const body of [{}, { competencyId: '1' }, { competencyId: competency.id, deleteOccupied: true }]) assert.equal((await close(4, 'ADMIN', slot.id, body)).status, 400);
   assert.equal((await close(4, 'ADMIN', slot.id, { competencyId: otherMonth.id })).status, 409);

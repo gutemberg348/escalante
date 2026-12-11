@@ -58,7 +58,7 @@ export default function ServiceSlots() {
     return result;
   }, {})), [slots]);
   const selectedCompetency = generatedCompetencies.find((item) => String(item.id) === String(competencyId));
-  const highestColumn = Math.max(2, ...Object.values(dayColumns).flat());
+  const highestColumn = Math.max(2, ...slots.map((slot) => slot.current_capacity));
   const availablePositions = slots.reduce((total, slot) => total + Number(slot.available_positions || 0), 0);
   const nextMonth = useMemo(() => {
     const next = new Date(); next.setDate(1); next.setMonth(next.getMonth() + 1);
@@ -76,9 +76,10 @@ export default function ServiceSlots() {
   }, [pdfColumns]);
 
   const saveColumns = useMutation({
-    mutationFn: ({ items, deleteOccupied = false }) => api.put('/service-slots/pdf-columns', { competencyId: Number(competencyId), items, deleteOccupied }),
+    mutationFn: ({ change, deleteOccupied = false }) => api.put('/service-slots/pdf-columns', { competencyId: Number(competencyId), change, deleteOccupied }),
     onSuccess: (response) => {
-      setDayColumns(Object.fromEntries(response.data.item.items.map((item) => [item.serviceDate, item.openColumns])));
+      setDayColumns((current) => ({ ...current, ...Object.fromEntries(response.data.item.items.map((item) => [item.serviceDate, item.openColumns])) }));
+      queryClient.invalidateQueries({ queryKey: ['schedule-management'] });
       queryClient.invalidateQueries({ queryKey: ['pdf-columns', competencyId] });
       queryClient.invalidateQueries({ queryKey: ['slots', competencyId] });
       queryClient.invalidateQueries({ queryKey: ['seniority'] });
@@ -88,7 +89,7 @@ export default function ServiceSlots() {
     },
     onError: (error, variables) => {
       if (error.response?.data?.code === 'COLUMN_POSITIONS_OCCUPIED') {
-        setColumnConflict({ ...error.response.data, items: variables.items });
+        setColumnConflict({ ...error.response.data, change: variables.change });
       }
     }
   });
@@ -142,23 +143,10 @@ export default function ServiceSlots() {
     setColumnConflict(null);
     setSettingsOpen(true);
   };
-  const applySettings = (deleteOccupied = false) => {
+  const applySettings = () => {
     const targets = scope === 'MONTH' ? dates : selectedDates;
-    const next = { ...dayColumns };
-    targets.forEach((date) => {
-      const openColumns = new Set(next[date] || [1, 2]);
-      if (columnAction === 'OPEN') {
-        openColumns.add(targetColumn);
-        if (targetColumn === 4) openColumns.add(3);
-      } else {
-        openColumns.delete(targetColumn);
-        if (targetColumn === 3) openColumns.delete(4);
-      }
-      next[date] = [1, 2, 3, 4].filter((column) => openColumns.has(column));
-    });
-    const items = dates.map((date) => ({ serviceDate: date, openColumns: next[date] || [1, 2] }));
     setColumnConflict(null);
-    saveColumns.mutate({ items, deleteOccupied });
+    saveColumns.mutate({ change: { action: columnAction, column: targetColumn, dates: targets } });
   };
   const toggleDate = (date) => setSelectedDates((current) => current.includes(date) ? current.filter((item) => item !== date) : [...current, date]);
   const coverage = (slot) => slot ? `${slot.confirmed_count}/${slot.current_capacity} confirmados` : '—';
@@ -211,14 +199,14 @@ export default function ServiceSlots() {
     {settingsOpen && <div className="modal-backdrop" role="presentation"><section className="edit-modal month-settings-modal" role="dialog" aria-modal="true" aria-label="Configurações das colunas">
       <div className="modal-header"><div><span className="eyebrow">COLUNAS DA ESCALA</span><h2>{selectedCompetency?.name}</h2></div><button className="close-button" onClick={() => setSettingsOpen(false)} aria-label="Fechar">×</button></div>
       <ScheduleChangeNotice month={selectedCompetency?.name}><p>{scope === 'MONTH' ? 'A alteração será aplicada em todos os dias deste mês, nos turnos de dia e noite.' : selectedDates.length ? `Datas: ${selectedDates.map(writtenDate).join('; ')}. Turnos de dia e noite.` : 'Selecione as datas deste mês que serão alteradas.'}</p></ScheduleChangeNotice>
-      <p className="modal-copy">A 1ª e a 2ª posições permanecem abertas. Liberar a 3ª ou a 4ª apenas disponibiliza a coluna; a fila só começa quando o cronograma for iniciado com data e coluna.</p>
+      <p className="modal-copy">A 5ª coluna aparece nos dias e turnos liberados. Para iniciar a fila, use o cronograma com data e coluna.</p>
       <div className="column-setting-step"><strong>1. Onde alterar?</strong><div className="settings-choice"><button type="button" className={scope === 'MONTH' ? 'selected' : 'secondary-button'} onClick={() => { setScope('MONTH'); setSelectedDates([]); setColumnConflict(null); }}>Mês inteiro</button><button type="button" className={scope === 'DATES' ? 'selected' : 'secondary-button'} onClick={() => { setScope('DATES'); setSelectedDates([]); setColumnConflict(null); }}>Dias específicos</button></div></div>
-      <div className="column-setting-step"><strong>2. Qual coluna?</strong><div className="settings-choice"><button type="button" className={targetColumn === 3 ? 'selected' : 'secondary-button'} onClick={() => { setTargetColumn(3); setColumnConflict(null); }}>3ª coluna</button><button type="button" className={targetColumn === 4 ? 'selected' : 'secondary-button'} onClick={() => { setTargetColumn(4); setColumnConflict(null); }}>4ª coluna</button></div></div>
+      <div className="column-setting-step"><strong>2. Qual coluna?</strong><div className="settings-choice">{[3, 4, 5].map((column) => <button key={column} type="button" className={targetColumn === column ? 'selected' : 'secondary-button'} onClick={() => { setTargetColumn(column); setColumnConflict(null); }}>{column}ª coluna</button>)}</div></div>
       <div className="column-setting-step"><strong>3. O que fazer?</strong><div className="settings-choice"><button type="button" className={columnAction === 'OPEN' ? 'selected' : 'secondary-button'} onClick={() => { setColumnAction('OPEN'); setColumnConflict(null); }}>Abrir coluna</button><button type="button" className={columnAction === 'CLOSE' ? 'selected close-selection' : 'secondary-button'} onClick={() => { setColumnAction('CLOSE'); setColumnConflict(null); }}>Fechar coluna</button></div></div>
-      {scope === 'DATES' && <div className="specific-days"><div className="specific-days-heading"><strong>4. Marque somente os dias desejados</strong><div className="specific-days-tools"><span>{selectedDates.length} selecionado(s)</span><button type="button" className="table-button" onClick={() => setSelectedDates(dates)}>Marcar todos</button><button type="button" className="table-button" disabled={!selectedDates.length} onClick={() => setSelectedDates([])}>Desmarcar todos</button></div></div><div className="date-picker-grid">{dates.map((date) => <label key={date} className={selectedDates.includes(date) ? 'chosen' : ''}><input type="checkbox" checked={selectedDates.includes(date)} onChange={() => { setColumnConflict(null); toggleDate(date); }} /> <span>{dateLabel(date)}</span><small>{dayColumns[date]?.includes(targetColumn) ? 'aberta' : 'fechada'}</small></label>)}</div></div>}
-      <div className={`column-action-summary ${columnAction === 'CLOSE' ? 'closing' : ''}`}><strong>{columnAction === 'OPEN' ? 'Abrir' : 'Fechar'} a {targetColumn}ª coluna</strong><span>{scope === 'MONTH' ? `em todos os ${dates.length} dias do mês` : selectedDates.length ? `em ${selectedDates.length} dia(s) selecionado(s)` : 'selecione ao menos um dia acima'}</span>{targetColumn === 4 && columnAction === 'OPEN' && <small>Abrir a 4ª também mantém a 3ª aberta.</small>}{targetColumn === 3 && columnAction === 'CLOSE' && <small>Fechar a 3ª também fecha a 4ª nesses dias.</small>}</div>
-      {columnConflict && <div className="column-conflict-warning"><strong>A coluna não foi fechada.</strong><p>{columnConflict.message}</p><ul>{columnConflict.occupiedAssignments.slice(0, 8).map((item) => <li key={item.id}>{dateLabel(item.serviceDate)} · {item.period === 'DIURNO' ? 'dia' : 'noite'} · {item.positionNumber}ª: {item.member}</li>)}</ul>{columnConflict.occupiedAssignments.length > 8 && <small>e mais {columnConflict.occupiedAssignments.length - 8} marcação(ões).</small>}<button type="button" className="danger-button" disabled={saveColumns.isPending} onClick={() => saveColumns.mutate({ items: columnConflict.items, deleteOccupied: true })}>Excluir marcações e fechar</button></div>}
-      <div className="form-actions"><button type="button" className="secondary-button" onClick={() => setSettingsOpen(false)}>Cancelar</button><button type="button" disabled={saveColumns.isPending || (scope === 'DATES' && !selectedDates.length)} onClick={() => applySettings(false)}>{saveColumns.isPending ? 'Aplicando…' : `${columnAction === 'OPEN' ? 'Abrir' : 'Fechar'} ${targetColumn}ª coluna`}</button></div>
+      {scope === 'DATES' && <div className="specific-days"><div className="specific-days-heading"><strong>4. Marque somente os dias desejados</strong><div className="specific-days-tools"><span>{selectedDates.length} selecionado(s)</span><button type="button" className="table-button" onClick={() => { setSelectedDates(dates); setColumnConflict(null); }}>Marcar todos</button><button type="button" className="table-button" disabled={!selectedDates.length} onClick={() => { setSelectedDates([]); setColumnConflict(null); }}>Desmarcar todos</button></div></div><div className="date-picker-grid">{dates.map((date) => <label key={date} className={selectedDates.includes(date) ? 'chosen' : ''}><input type="checkbox" checked={selectedDates.includes(date)} onChange={() => { setColumnConflict(null); toggleDate(date); }} /> <span>{dateLabel(date)}</span><small>{dayColumns[date]?.includes(targetColumn) ? 'aberta' : 'fechada'}</small></label>)}</div></div>}
+      <div className={`column-action-summary ${columnAction === 'CLOSE' ? 'closing' : ''}`}><strong>{columnAction === 'OPEN' ? 'Abrir' : 'Fechar'} a {targetColumn}ª coluna</strong><span>{scope === 'MONTH' ? `em todos os ${dates.length} dias do mês` : selectedDates.length ? `em ${selectedDates.length} dia(s) selecionado(s)` : 'selecione ao menos um dia acima'}</span>{targetColumn > 3 && columnAction === 'OPEN' && <small>A abertura inclui {targetColumn === 5 ? 'a 3ª e a 4ª' : 'a 3ª'}.</small>}{targetColumn < 5 && columnAction === 'CLOSE' && <small>O fechamento inclui as colunas seguintes nesses dias.</small>}</div>
+      {columnConflict && <div className="column-conflict-warning"><strong>A coluna não foi fechada.</strong><p>{columnConflict.message}</p><ul>{columnConflict.occupiedAssignments.slice(0, 8).map((item) => <li key={item.id}>{dateLabel(item.serviceDate)} · {item.period === 'DIURNO' ? 'dia' : 'noite'} · {item.positionNumber}ª: {item.member}</li>)}</ul>{columnConflict.occupiedAssignments.length > 8 && <small>e mais {columnConflict.occupiedAssignments.length - 8} marcação(ões).</small>}<button type="button" className="danger-button" disabled={saveColumns.isPending} onClick={() => saveColumns.mutate({ change: columnConflict.change, deleteOccupied: true })}>Excluir marcações e fechar</button></div>}
+      <div className="form-actions"><button type="button" className="secondary-button" onClick={() => setSettingsOpen(false)}>Cancelar</button><button type="button" disabled={saveColumns.isPending || (scope === 'DATES' && !selectedDates.length)} onClick={() => applySettings()}>{saveColumns.isPending ? 'Aplicando…' : `${columnAction === 'OPEN' ? 'Abrir' : 'Fechar'} ${targetColumn}ª coluna`}</button></div>
       {saveColumns.isError && !columnConflict && <p className="error">{saveColumns.error.response?.data?.message || 'Não foi possível atualizar as colunas.'}</p>}
     </section></div>}
 
