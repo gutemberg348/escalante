@@ -80,11 +80,13 @@ export function buildSchedulePdf({ competency, slots }) {
     const rowsByDate = [];
     for (const slot of slots) {
       const current = rowsByDate.at(-1);
-      if (current?.serviceDate === slot.service_date) current.slots.push(slot);
-      else rowsByDate.push({ serviceDate: slot.service_date, slots: [slot] });
+      const day = current?.serviceDate === slot.service_date ? current : { serviceDate: slot.service_date, slots: [], fifthSlots: [] };
+      if (day !== current) rowsByDate.push(day);
+      day.slots.push(slot);
+      if (slot.current_capacity >= 5 || assignmentCells.get(slot.id)?.names[4]) day.fifthSlots.push(slot);
     }
     const footerY = 817;
-    const fifthRows = rowsByDate.filter((day) => day.slots.some((slot) => slot.current_capacity >= 5)).length;
+    const fifthRows = rowsByDate.filter((day) => day.fifthSlots.length).length;
     const rowHeight = Math.min(11.55, (footerY - headerY - headerHeight) / Math.max(slots.length + fifthRows, 1));
     let rowY = headerY + headerHeight;
 
@@ -94,7 +96,7 @@ export function buildSchedulePdf({ competency, slots }) {
       // Mantém os dois turnos do mesmo dia como uma faixa visual única.
       const dayFill = dayIndex % 2 === 0 ? '#ffffff' : '#e2eff5';
       const dayLabelFill = dayIndex % 2 === 0 ? '#edf6fa' : '#cfe3ed';
-      const fifthSlots = day.slots.filter((slot) => slot.current_capacity >= 5);
+      const { fifthSlots } = day;
       const mergedHeight = rowHeight * (day.slots.length + Number(fifthSlots.length > 0));
       x = tableX;
       for (const [value, width] of [[date.format('D'), columnWidths[0]], [weekdays[date.day()], columnWidths[1]]]) {
@@ -105,9 +107,9 @@ export function buildSchedulePdf({ competency, slots }) {
 
       for (let periodIndex = 0; periodIndex < day.slots.length; periodIndex += 1) {
         const slot = day.slots[periodIndex];
-        const openFourth = Number(slot.current_capacity) >= 4;
-        const openThird = Number(slot.current_capacity) >= 3;
         const { names = [], types: memberTypes = [] } = assignmentCells.get(slot.id) ?? {};
+        const openFourth = Number(slot.current_capacity) >= 4 || names[3];
+        const openThird = Number(slot.current_capacity) >= 3 || names[2];
         const values = [
           slot.period === 'DIURNO' ? '07h00 às 19h00' : '19h00 às 07h00',
           names[0] ?? 'VAGA', names[1] ?? 'VAGA',

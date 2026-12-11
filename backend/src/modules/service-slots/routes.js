@@ -170,7 +170,6 @@ router.put('/:slotId/positions/:positionNumber', allow('ADMIN', 'SCHEDULER'), (r
     const positionNumber = z.coerce.number().int().min(1).max(maxScheduleColumns).parse(req.params.positionNumber);
     const { memberId, serviceType } = z.object({ memberId: z.number().int().positive().nullable(), serviceType: z.enum(['ORDINARY', 'EXTRAORDINARY']).optional() }).parse(req.body);
     const slot = manualSlot(slotId);
-    if (positionNumber > slot.current_capacity) return res.status(400).json({ message: 'Esta posição ainda está trancada para o turno selecionado.' });
     const existing = db.prepare(`SELECT a.*,m.rank,m.operational_name FROM assignments a JOIN members m ON m.id=a.member_id
       WHERE a.service_slot_id=? AND a.position_number=? AND a.status='CONFIRMED'`).get(slotId, positionNumber);
     if (!memberId) {
@@ -179,6 +178,7 @@ router.put('/:slotId/positions/:positionNumber', allow('ADMIN', 'SCHEDULER'), (r
       audit({ userId: req.user.id, action: 'MANUAL_ASSIGNMENT_REMOVE', entityType: 'ASSIGNMENT', entityId: existing.id, before: existing, req });
       return res.status(204).end();
     }
+    if (positionNumber > slot.current_capacity && !existing) return res.status(400).json({ message: 'Esta posição ainda está trancada para o turno selecionado.' });
     const member = eligibleMember(memberId);
     const resultingServiceType = serviceType || existing?.service_type || 'EXTRAORDINARY';
     if (['VACATION', 'LEAVE'].includes(member.operational_status) && resultingServiceType === 'ORDINARY') {
@@ -397,8 +397,8 @@ router.post('/capacity/bulk-update', allow('ADMIN', 'APPROVING_AUTHORITY'), (req
       for (const id of input.slotIds) {
         const slot = get.get(id);
         if (!slot) throw new Error(`Horário ${id} não encontrado.`);
-        const occupied = db.prepare("SELECT COUNT(*) count FROM assignments WHERE service_slot_id=? AND status='CONFIRMED'").get(id).count;
-        if (occupied > input.newCapacity) throw new Error(`Horário ${id} possui ${occupied} militares confirmados.`);
+        const occupied = db.prepare("SELECT MAX(position_number) AS position FROM assignments WHERE service_slot_id=? AND status='CONFIRMED'").get(id).position;
+        if (occupied > input.newCapacity) throw Object.assign(new Error(`Horário ${id} tem uma marcação confirmada na ${occupied}ª coluna.`), { code: 'CAPACITY_OCCUPIED_POSITION' });
         if (slot.homologated_at) throw new Error(`Horário ${id} já foi homologado.`);
         update.run(input.newCapacity, now(), id);
         log.run(id, slot.current_capacity, input.newCapacity, input.authorityName, input.authorizationReference, input.reason, req.user.id, now());
@@ -406,7 +406,10 @@ router.post('/capacity/bulk-update', allow('ADMIN', 'APPROVING_AUTHORITY'), (req
     })();
     audit({ userId: req.user.id, action: 'CAPACITY_UPDATE', entityType: 'SERVICE_SLOT', entityId: input.slotIds.join(','), after: input, reason: input.reason, req });
     res.status(204).end();
-  } catch (error) { next(error); }
+  } catch (error) {
+    if (error.code === 'CAPACITY_OCCUPIED_POSITION') return res.status(409).json({ message: error.message });
+    next(error);
+  }
 });
 
 export default router;

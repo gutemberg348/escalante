@@ -186,7 +186,8 @@ export default function ScheduleManagement() {
       </div>
       <div className="roster-days">
         {days.map((day) => {
-          const hasFifth = day.DIURNO?.current_capacity >= 5 || day.NOTURNO?.current_capacity >= 5;
+          const hasFifth = [day.DIURNO, day.NOTURNO].some((slot) =>
+            slot?.current_capacity >= 5 || slot?.assignments?.some((assignment) => assignment.positionNumber === 5));
           const columns = hasFifth ? [1, 2, 3, 4, 5] : [1, 2, 3, 4];
           return <section className="roster-day" key={day.date} aria-labelledby={`roster-day-${day.date}`}>
           <h3 className="roster-date" id={`roster-day-${day.date}`} tabIndex={-1}>
@@ -198,10 +199,11 @@ export default function ScheduleManagement() {
             <h4 className="roster-column-title">{position}ª coluna</h4>
             <div className="roster-column-shifts">{['DIURNO', 'NOTURNO'].map((period) => {
             const slot = day[period];
-            if (!slot || (position === 5 && slot.current_capacity < 5)) return null;
+            if (!slot) return null;
             const isDay = period === 'DIURNO';
             const assignment = slot.assignments?.find((item) => item.positionNumber === position);
-            const locked = position > Number(slot.current_capacity);
+            const locked = !assignment && position > Number(slot.current_capacity);
+            if (position === 5 && locked) return null;
             const canOpen = slot.status === 'OPEN' && !slot.homologated_at && schedule.competency.status !== 'HOMOLOGATED';
             return <section className={`roster-shift ${isDay ? 'roster-shift-day' : 'roster-shift-night'}`} key={slot.id} aria-label={`${dateLabel(day.date)} · ${periodLabel(period)}`}>
               <div className="roster-shift-heading"><span className="roster-shift-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{isDay ? <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" /></> : <path d="M20.8 13.2A9 9 0 0 1 10.8 3.1 9 9 0 1 0 20.8 13.2Z" />}</svg></span><h5>{isDay ? 'Dia' : 'Noite'}<span>{isDay ? '07h às 19h' : '19h às 07h'}{!isDay && <small>do dia seguinte</small>}</span></h5></div>

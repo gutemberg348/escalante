@@ -183,8 +183,9 @@ export async function sendDailySchedule({ force = false } = {}) {
   return { sent: true };
 }
 
-export async function sendMonthlyOpening({ force = false, advance = false, confirmOrdinaryReset = false, groupJid } = {}) {
-  if (getWhatsAppStatus().status !== 'CONNECTED') return { sent: false, reason: 'WhatsApp desconectado.' };
+export async function sendMonthlyOpening({ force = false, advance = false, confirmOrdinaryReset = false, groupJid } = {},
+  delivery = { getStatus: getWhatsAppStatus, sendDocument: sendWhatsAppDocument }) {
+  if (delivery.getStatus().status !== 'CONNECTED') return { sent: false, reason: 'WhatsApp desconectado.' };
   const nextMonth = dayjs().add(1, 'month').startOf('month');
   const advancedGeneration = advance
     ? generateNextMonthSchedule({ confirmOrdinaryReset, reason: 'Geração ou regeneração do próximo mês solicitada pelo grupo' })
@@ -192,22 +193,14 @@ export async function sendMonthlyOpening({ force = false, advance = false, confi
   const competency = advancedGeneration?.competency ?? ensureCompetencySchedule(nextMonth).competency;
   const monthKey = `${competency.year}-${String(competency.month).padStart(2, '0')}`;
   if (!force && readSetting('automation_last_monthly_run') === monthKey) return { sent: false, reason: 'A abertura do próximo mês já foi enviada.' };
-  const firstOpening = readSetting('automation_last_monthly_run') !== monthKey;
   const administrator = db.prepare(`SELECT id FROM users WHERE role='ADMIN' AND active=1 ORDER BY id LIMIT 1`).get();
-  if (administrator && firstOpening && advancedGeneration?.action !== 'REGENERATE') {
-    const stamp = now();
-    db.transaction(() => {
-      db.prepare('DELETE FROM schedule_pdf_column_releases WHERE competency_id=?').run(competency.id);
-      db.prepare('UPDATE service_slots SET minimum_required=2,normal_capacity=2,current_capacity=2,updated_at=? WHERE competency_id=?').run(stamp, competency.id);
-    })();
-  }
   const generation = advancedGeneration ?? generateOrdinaryAssignments({
       competencyId: competency.id,
       userId: administrator?.id ?? null,
       reason: 'Geração e publicação do próximo mês no WhatsApp'
     });
   const pdf = await buildSchedulePdf({ competency, slots: scheduleRows(competency.id) });
-  await sendWhatsAppDocument({
+  await delivery.sendDocument({
     groupJid,
     buffer: pdf,
     fileName: `escala-${monthKey}.pdf`,

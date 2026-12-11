@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { inflateSync } from 'node:zlib';
 import express from 'express';
+import dayjs from 'dayjs';
 
 // Exercise real HTTP handlers and PDF generation against an isolated database.
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'escala-slot-opening-'));
@@ -13,6 +14,7 @@ process.env.NODE_ENV = 'test';
 const { db, now } = await import('../src/database/index.js');
 const { runMigrations } = await import('../src/database/migrations.js');
 const { ensureCompetencySchedule } = await import('../src/scheduling/monthly.js');
+const { sendMonthlyOpening } = await import('../src/messaging/automation.js');
 const { default: routes } = await import('../src/modules/service-slots/routes.js');
 runMigrations();
 const stamp = now();
@@ -168,6 +170,38 @@ test('the optional fifth column appears in the PDF only for open shifts and supp
   assert.doesNotMatch(after, /Noite · (VAGA|TRANCADA)/);
   assert.equal(after.split('TRANCADA').length, before.split('TRANCADA').length - 2);
   assert.equal((await close(4)).status, 409);
+
+  const reduction = await fetch(`${url}/capacity/bulk-update`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slotIds: [slot.id], newCapacity: 4, authorityName: 'Teste', authorizationReference: 'Teste', reason: 'Teste de redução' }) });
+  assert.equal(reduction.status, 409);
+  // Reproduce a previous capacity reset without deleting the fifth booking.
+  db.prepare('UPDATE service_slots SET current_capacity=2 WHERE id=?').run(slot.id);
+  assert.match(await pdfLabels(), /Dia · Sgt Outro/);
+  assert.equal(db.prepare('SELECT current_capacity FROM service_slots WHERE id=?').get(slot.id).current_capacity, 2);
+});
+
+test('the first monthly publication preserves earlier column releases and the fifth booking', async () => {
+  const month = ensureCompetencySchedule(dayjs().add(1, 'month').startOf('month')).competency;
+  const daySlot = db.prepare('SELECT * FROM service_slots WHERE competency_id=? ORDER BY service_date,period LIMIT 1').get(month.id);
+  db.prepare('UPDATE service_slots SET current_capacity=5 WHERE id=?').run(daySlot.id);
+  db.prepare(`INSERT INTO schedule_pdf_column_releases
+    (competency_id,service_date,third_column_open,fourth_column_open,updated_by,updated_at) VALUES (?,?,1,1,1,?)`).run(month.id, daySlot.service_date, stamp);
+  const { lastInsertRowid } = db.prepare(`INSERT INTO assignments
+    (service_slot_id,position_number,member_id,service_type,status,protocol,confirmed_at,created_at,updated_at)
+    VALUES (?,5,2,'EXTRAORDINARY','CONFIRMED','monthly-preserve-fifth',?,?,?)`).run(daySlot.id, stamp, stamp, stamp);
+  db.prepare("DELETE FROM system_settings WHERE key='automation_last_monthly_run'").run();
+  const findBooking = db.prepare('SELECT * FROM assignments WHERE id=?');
+  const before = findBooking.get(lastInsertRowid);
+  const result = await sendMonthlyOpening({}, {
+    getStatus: () => ({ status: 'CONNECTED' }),
+    sendDocument: ({ buffer }) => assert.ok(buffer.length)
+  });
+  assert.equal(result.sent, true);
+  assert.deepEqual(findBooking.get(lastInsertRowid), before);
+  assert.equal(db.prepare('SELECT current_capacity FROM service_slots WHERE id=?').get(daySlot.id).current_capacity, 5);
+  assert.equal(db.prepare('SELECT fourth_column_open FROM schedule_pdf_column_releases WHERE competency_id=? AND service_date=?')
+    .get(month.id, daySlot.service_date).fourth_column_open, 1);
 });
 
 test('a day-wide opening of the third column preserves an individually opened fifth column', async () => {
