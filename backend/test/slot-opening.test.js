@@ -170,8 +170,9 @@ test('the PDF keeps occupied fourth and fifth columns in their own cells', async
   const after = await pdfLabels();
   assert.equal(after.split('5ª coluna').length - 1, 1);
   assert.match(after, /4ª coluna5ª coluna/);
-  assert.match(after, /07h00 às 19h00VAGAVAGAVAGASgt TesteSgt Outro19h00 às 07h00/);
-  assert.equal(after.split('TRANCADA').length, before.split('TRANCADA').length - 2);
+  assert.match(after, /07h00 às 19h00VAGAVAGAVAGASgt TesteSgt Outro19h00 às 07h00VAGAVAGATRANCADATRANCADATRANCADA/);
+  const shiftCount = db.prepare('SELECT COUNT(*) AS count FROM service_slots WHERE competency_id=?').get(competency.id).count;
+  assert.equal(after.split('TRANCADA').length, before.split('TRANCADA').length + (shiftCount - 1) - 2);
   assert.equal((await close(4)).status, 409);
 
   const reduction = await fetch(`${url}/capacity/bulk-update`, { method: 'POST',

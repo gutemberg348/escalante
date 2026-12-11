@@ -119,7 +119,7 @@ export function buildSchedulePdf({ competency, slots }) {
           openThird ? (names[2] ?? 'VAGA') : 'TRANCADA',
           openFourth ? (names[3] ?? 'VAGA') : 'TRANCADA'
         ];
-        if (showFifth) values.push(openFifth ? (names[4] ?? 'VAGA') : '');
+        if (showFifth) values.push(openFifth ? (names[4] ?? 'VAGA') : 'TRANCADA');
         const periodY = rowY + rowHeight * periodIndex;
         x = tableX + columnWidths[0] + columnWidths[1];
         for (let column = 0; column < values.length; column += 1) {
