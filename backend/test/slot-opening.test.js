@@ -163,8 +163,9 @@ test('the optional fifth column appears in the PDF only for open shifts and supp
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ memberId: 2, serviceType: 'EXTRAORDINARY' }) });
   assert.equal(position.status, 200);
   const after = await pdfLabels();
-  assert.match(after, /5ª coluna/);
-  assert.match(after, /Sgt Outro/);
+  assert.equal(after.split('5ª coluna').length - 1, 1);
+  assert.match(after, /Dia · Sgt Outro/);
+  assert.doesNotMatch(after, /Noite · (VAGA|TRANCADA)/);
   assert.equal(after.split('TRANCADA').length, before.split('TRANCADA').length - 2);
   assert.equal((await close(4)).status, 409);
 });

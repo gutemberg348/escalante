@@ -59,11 +59,6 @@ export function buildSchedulePdf({ competency, slots }) {
     const tableWidth = document.page.width - 40;
     const columnWidths = [27, 31, 74, 106, 106, 105.5, 105.5];
     const columnTitles = ['Dia', 'Sem.', 'Período', '1ª posição', '2ª posição', '3ª coluna', '4ª coluna'];
-    if (slots.some((slot) => slot.current_capacity >= 5)) {
-      columnTitles.push('5ª coluna');
-      const dutyWidth = (tableWidth - columnWidths[0] - columnWidths[1] - columnWidths[2]) / 5;
-      columnWidths.splice(3, 4, ...Array(5).fill(dutyWidth));
-    }
     const assignmentCells = assignmentCellsBySlot(competency.id);
     const updatedAt = dayjs().format('DD/MM/YYYY [às] HH:mm');
 
@@ -89,7 +84,8 @@ export function buildSchedulePdf({ competency, slots }) {
       else rowsByDate.push({ serviceDate: slot.service_date, slots: [slot] });
     }
     const footerY = 817;
-    const rowHeight = Math.min(11.55, (footerY - headerY - headerHeight) / Math.max(slots.length, 1));
+    const fifthRows = rowsByDate.filter((day) => day.slots.some((slot) => slot.current_capacity >= 5)).length;
+    const rowHeight = Math.min(11.55, (footerY - headerY - headerHeight) / Math.max(slots.length + fifthRows, 1));
     let rowY = headerY + headerHeight;
 
     for (const [dayIndex, day] of rowsByDate.entries()) {
@@ -98,7 +94,8 @@ export function buildSchedulePdf({ competency, slots }) {
       // Mantém os dois turnos do mesmo dia como uma faixa visual única.
       const dayFill = dayIndex % 2 === 0 ? '#ffffff' : '#e2eff5';
       const dayLabelFill = dayIndex % 2 === 0 ? '#edf6fa' : '#cfe3ed';
-      const mergedHeight = rowHeight * day.slots.length;
+      const fifthSlots = day.slots.filter((slot) => slot.current_capacity >= 5);
+      const mergedHeight = rowHeight * (day.slots.length + Number(fifthSlots.length > 0));
       x = tableX;
       for (const [value, width] of [[date.format('D'), columnWidths[0]], [weekdays[date.day()], columnWidths[1]]]) {
         drawCell(document, { x, y: rowY, width, height: mergedHeight, fill: dayLabelFill, border: colors.lightGrid, lineWidth: 0.32 });
@@ -117,7 +114,6 @@ export function buildSchedulePdf({ competency, slots }) {
           openThird ? (names[2] ?? 'VAGA') : 'TRANCADA',
           openFourth ? (names[3] ?? 'VAGA') : 'TRANCADA'
         ];
-        if (slot.current_capacity >= 5) values.push(names[4] ?? 'VAGA');
         const periodY = rowY + rowHeight * periodIndex;
         x = tableX + columnWidths[0] + columnWidths[1];
         for (let column = 0; column < values.length; column += 1) {
@@ -137,6 +133,26 @@ export function buildSchedulePdf({ competency, slots }) {
             align: column === 0 || vacancy || closed ? 'center' : 'left'
           });
           x += columnWidths[tableColumn];
+        }
+      }
+
+      if (fifthSlots.length) {
+        const y = rowY + rowHeight * day.slots.length;
+        x = tableX + columnWidths[0] + columnWidths[1];
+        drawCell(document, { x, y, width: columnWidths[2], height: rowHeight, fill: colors.closedHeader });
+        fitText(document, '5ª coluna', x, y, columnWidths[2], rowHeight, { bold: true, fontSize: 5.4, color: '#453d00', align: 'center' });
+        x += columnWidths[2];
+        const width = columnWidths.slice(3).reduce((sum, value) => sum + value, 0) / fifthSlots.length;
+        for (const slot of fifthSlots) {
+          const assignment = assignmentCells.get(slot.id);
+          const name = assignment?.names[4];
+          const period = slot.period === 'DIURNO' ? 'Dia' : 'Noite';
+          drawCell(document, { x, y, width, height: rowHeight, fill: name ? dayFill : colors.vacancyBackground });
+          fitText(document, `${period} · ${name ?? 'VAGA'}`, x, y, width, rowHeight, {
+            bold: !name, fontSize: 4.9, color: !name ? colors.vacancyText
+              : assignment.types[4] === 'EXTRAORDINARY' ? colors.special : colors.text
+          });
+          x += width;
         }
       }
       // A separação reforçada é desenhada uma única vez após os dois turnos do dia.
