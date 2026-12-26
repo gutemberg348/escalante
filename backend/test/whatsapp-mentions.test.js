@@ -1724,6 +1724,52 @@ test('querying another month returns its assignments without changing the defaul
   assert.equal(activeCompetency().id, competency.id);
 });
 
+test('hours without mentions reports the whole roster including zero hours and excludes ordinary shifts', async () => {
+  addConfirmedAssignment({ memberId: 18, period: 'DIURNO', serviceType: 'EXTRAORDINARY' });
+  addConfirmedAssignment({ memberId: 18, period: 'NOTURNO', serviceType: 'EXTRAORDINARY' });
+  addConfirmedAssignment({ memberId: 1, serviceType: 'ORDINARY' });
+  db.prepare("UPDATE members SET monthly_hour_limit=96 WHERE id=18").run();
+  for (const [command, mentions] of [
+    ['/horas', []],
+    ['/banco-de-horas', []],
+    ['@Escalante mostrar banco de horas de todos', [bot]]
+  ]) {
+    // A previous message from another member does not filter the report.
+    await receive(command, mentions, { participant: alex, quotedMessage: { conversation: 'dia 25 noite' } });
+    const reply = replies.at(-1).text;
+    assert.match(reply, /BANCO DE HORAS EXTRAS/);
+    assert.ok(reply.includes(competency.name));
+    assert.match(reply, /Sgt Remetente — 0h \/ 192h/);
+    assert.match(reply, /Sgt Alex — 24h \/ 96h/);
+    assert.match(reply, /Sgt Outro — 0h \/ 192h/);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS total FROM assignments').get().total, 3);
+});
+
+test('hours with mentions filters, deduplicates contacts and keeps the single-member detail', async () => {
+  const target = generatedMonth(futureYear, 11);
+  await receive('/marcar @Alex dia 20 noite mês 11', [alex]);
+  await receive('@Escalante ver banco de horas @Alex e @Outro mês 11', [bot, lid, alex, other]);
+  const reply = replies.at(-1).text;
+  assert.ok(reply.includes(target.name));
+  assert.match(reply, /Sgt Alex — 12h \/ 192h/);
+  assert.match(reply, /Sgt Outro — 0h \/ 192h/);
+  assert.doesNotMatch(reply, /Remetente/);
+  assert.equal(reply.split('Sgt Alex').length, 2);
+  await receive('/horas @Alex mês 11', [alex]);
+  assert.match(replies.at(-1).text, /SERVIÇOS EXTRAS CONFIRMADOS/);
+  assert.match(replies.at(-1).text, /20\/11 — Noite \(12h\)/);
+  assert.equal(activeCompetency().id, competency.id);
+});
+
+test('unknown hours contacts never fall back to the full report', async () => {
+  await receive('/horas @Alex @Desconhecido', [alex, '219999999999999@lid']);
+  assert.match(replies.at(-1).text, /Não identifiquei todos/);
+  await receive('/horas @Militar1 @Militar2', []);
+  assert.match(replies.at(-1).text, /usando @/);
+  assert.doesNotMatch(replies.at(-1).text, /Sgt Remetente/);
+});
+
 test('a group superadmin without panel permission cannot manage the schedule or generate a month', async () => {
   socket.groupMetadata = async () => ({ participants: [{ id: sender, admin: 'superadmin' }] });
   const count = db.prepare('SELECT COUNT(*) n FROM competencies').get().n;

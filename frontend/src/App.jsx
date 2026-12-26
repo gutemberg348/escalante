@@ -11,6 +11,7 @@ import Competencies from './pages/Competencies.jsx';
 import ServiceSlots from './pages/ServiceSlots.jsx';
 import ScheduleManagement from './pages/ScheduleManagement.jsx';
 import WhatsApp from './pages/WhatsApp.jsx';
+import CommandGuide from './pages/CommandGuide.jsx';
 import Settings from './pages/Settings.jsx';
 
 const links = [
@@ -21,6 +22,7 @@ const links = [
   ['/horarios', 'Gestão do mês', 'calendar'],
   ['/gerenciar-escala', 'Gerenciar escala', 'schedule'],
   ['/whatsapp', 'WhatsApp', 'whatsapp'],
+  ['/comandos', 'Comandos', 'schedule'],
   ['/configuracoes', 'Configurações', 'settings']
 ];
 
@@ -105,6 +107,7 @@ function Layout() {
   </aside><main ref={main} aria-hidden={mobile && menuOpen ? true : undefined}><div className="topbar"><div className="topbar-start"><button ref={menuButton} type="button" className="mobile-menu-toggle" aria-label="Abrir menu de navegação" aria-expanded={mobile && menuOpen} aria-controls="app-navigation" onClick={() => setMenuOpen(true)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg></button><div className="topbar-heading"><span className="eyebrow">CICC / GESTÃO DE ESCALA</span><strong>{currentPage}</strong></div></div><div className="topbar-tools"><div className="topbar-status"><span /><span className="topbar-status-label">Sistema operacional</span></div><button type="button" className="theme-toggle" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? 'Ativar tema claro' : 'Ativar tema escuro'} title={theme === 'dark' ? 'Ativar tema claro' : 'Ativar tema escuro'}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{theme === 'dark' ? <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" /></> : <path d="M20.8 13.2A9 9 0 0 1 10.8 3.1 9 9 0 1 0 20.8 13.2Z" />}</svg></button></div></div>
     <div className="page-content"><Routes>
       <Route path="/alas" element={<Wings />} />
+      <Route path="/comandos" element={<CommandGuide />} />
       <Route path="/dashboard" element={<Dashboard />} /><Route path="/efetivo" element={<Members />} /><Route path="/antiguidade" element={<Seniority />} /><Route path="/competencias" element={<Competencies />} /><Route path="/horarios" element={<ServiceSlots />} /><Route path="/gerenciar-escala" element={<ScheduleManagement />} /><Route path="/whatsapp" element={<WhatsApp />} /><Route path="/configuracoes" element={<Settings />} /><Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes></div>
   </main></div>;

@@ -139,8 +139,22 @@ Somente "12h" não define o turno; escreva dia ou noite.
    /minhas
    Mostra suas marcações.
 
+   /banco-de-horas
+   /horas
+   @Escalante mostrar banco de horas de todos
+   Mostram o total de horas extras confirmadas de todos os militares no mês.
+   Cada turno extra confirmado soma 12 horas.
+
    /horas @Militar
-   Mostra os horários e as horas do militar.
+   Mostra também as datas e os turnos do militar marcado.
+
+   /horas @Militar1 @Militar2
+   @Escalante ver banco de horas @Militar1 e @Militar2
+   Mostram somente os militares marcados. Digite @ e selecione os contatos.
+
+   /horas próximo mês
+   /horas @Militar1 @Militar2 mês 11
+   Consultam o mês informado. Sem mês, usam o selecionado no WhatsApp.
 
    /vagas
    Mostra as vagas e envia o PDF atualizado.

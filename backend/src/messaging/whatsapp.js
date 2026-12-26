@@ -363,7 +363,7 @@ export function memberMentionedByName(body, excludedMemberId = null) {
   return matches.length === 1 ? matches[0] : null;
 }
 
-async function mentionedMember(socket, message) {
+async function mentionedMember(socket, message, { allowMultiple = false } = {}) {
   const botIds = botAccounts(socket);
   const mentioned = [...new Set(messageContextInfo(message)?.mentionedJid ?? [])]
     .filter((jid) => !botIds.has(jidAccount(jid)));
@@ -389,7 +389,7 @@ async function mentionedMember(socket, message) {
       targets: unresolved ? [] : targets.filter((target, index, items) => items.findIndex((item) => item.member.id === target.member.id) === index),
       member: !unresolved && matches.size === 1 ? [...matches.values()][0] : null,
       error: unresolved ? 'Não identifiquei o contato marcado no efetivo. Nenhuma marcação foi feita.'
-        : matches.size !== 1 ? 'Informe um dia e turno para cada militar marcado. Nenhuma marcação foi feita.' : null
+        : matches.size !== 1 && !allowMultiple ? 'Informe um dia e turno para cada militar marcado. Nenhuma marcação foi feita.' : null
     };
   }
   const body = textFromMessage(message);
@@ -406,16 +406,25 @@ async function mentionedMember(socket, message) {
       const candidate = db.prepare('SELECT * FROM members WHERE phone_number=?').get(phone);
       if (candidate) candidates.push(candidate);
     }
-    if (!candidates.length) unresolved = true;
+    if (!candidates.length || (allowMultiple && new Set(candidates.map((member) => member.id)).size !== 1)) unresolved = true;
     for (const candidate of candidates) matches.set(candidate.id, candidate);
   }
   if (textAccounts.length) return {
     required: true, source: 'TEXT_ACCOUNT',
-    targets: [],
+    targets: allowMultiple && !unresolved ? [...matches.values()].map((member) => ({ member })) : [],
     member: !unresolved && matches.size === 1 ? [...matches.values()][0] : null,
-    error: unresolved || matches.size !== 1 ? 'Não identifiquei um único militar marcado. Nenhuma marcação foi feita.' : null
+    error: unresolved || (matches.size !== 1 && !allowMultiple) ? 'Não identifiquei um único militar marcado. Nenhuma marcação foi feita.' : null
   };
   const textMentions = body.match(/@\S+/g) ?? [];
+  if (allowMultiple) {
+    // A pasted model is only a template. Require contact selection for a
+    // filtered report so an unresolved mention cannot expand it to everyone.
+    const mentions = textMentions.filter((token) => !/^@\d*ESCALANTE[,:.!?]?$/i.test(token) && !botIds.has(jidAccount(token.slice(1))));
+    if (!mentions.length) return { required: false, source: 'SELF', targets: [], member: null, error: null };
+    const member = mentions.length === 1 ? memberMentionedByName(body) : null;
+    return { required: true, source: 'TEXT_NAME', targets: [], member,
+      error: member ? null : 'Selecione os contatos dos militares com @.' };
+  }
   const named = memberMentionedByName(body);
   const required = textMentions.length >= 2 || Boolean(named)
     || (withoutBotMention(body).startsWith('/') && textMentions.length > 0);
@@ -445,6 +454,12 @@ function memberByWrittenName(value) {
     [item.operational_name, item.full_name, `${item.rank} ${item.operational_name}`]
       .filter(Boolean).some((name) => normalizeMentionLabel(name) === label));
   return matches.length === 1 ? matches[0] : null;
+}
+
+function parseHoursRequest(value) {
+  const text = normalizeMentionLabel(value).replace(/^\/+\s*/, '');
+  const prefix = text.match(/^(?:(?:VER|MOSTRAR|MOSTRE|MOSTRA|CONSULTAR|CONSULTE|MANDAR|MANDE|MANDA|ENVIAR|ENVIE|QUERO VER|ME MOSTRE|ME MANDA)\s+(?:(?:O|AS)\s+)?)?(?:BANCO[ -]+DE[ -]+HORAS|HORAS(?:\s+EXTRAS)?)\b/);
+  return prefix ? { selector: text.slice(prefix[0].length).trim() } : null;
 }
 
 // Resolve only the explicit name between a service verb and the date. Never
@@ -874,9 +889,10 @@ export async function handleIncomingMessages(socket, { messages }) {
     if (!isAddressedToBot(socket, message, body)) continue;
     const directText = withoutBotMention(body);
     const directMultilineText = withoutBotMentionPreservingLines(body);
+    const hoursRequest = parseHoursRequest(directText);
     const directSelection = parseMarkingRequest(directMultilineText);
     const directChoices = directSelection.choices;
-    const directTarget = await mentionedMember(socket, message);
+    const directTarget = await mentionedMember(socket, message, { allowMultiple: Boolean(hoursRequest) });
     const markingSchedulePlan = parseMarkingSchedulePlan(directMultilineText);
     const memberStatusRequest = parseMemberStatusCommand(directText);
     const undoRequest = isUndoCommand(directText);
@@ -892,12 +908,12 @@ export async function handleIncomingMessages(socket, { messages }) {
     // Explicit booking verbs without a recipient refer to the sender. A
     // bare date in a reply can still delegate to the quoted participant.
     const senderBooking = /^(?:LANCA|LANCAR|LANCE|MARCA|MARCAR|MARQUE)\b/.test(normalizeMentionLabel(directText).replace(/^\/+\s*/, ''));
-    const quotedTargetIdentity = !undoRequest && !senderBooking && !isDelegatedRemovalText(directText) && !directTarget.required && hasDirectMarkingRequest && quotedCandidate
+    const quotedTargetIdentity = !hoursRequest && !undoRequest && !senderBooking && !isDelegatedRemovalText(directText) && !directTarget.required && hasDirectMarkingRequest && quotedCandidate
       ? await resolveMemberIdentityWithMapping(socket, quotedCandidate.key)
       : null;
     // A new command takes precedence over a quoted message. Quoting a request
     // and only calling the bot still delegates to the original author.
-    const hasDirectRequest = directTarget.required || directChoices.length > 0 || Boolean(directSelection.error)
+    const hasDirectRequest = Boolean(hoursRequest) || directTarget.required || directChoices.length > 0 || Boolean(directSelection.error)
       || directText.startsWith('/') || isDelegatedMarkingText(directText) || isDelegatedRemovalText(directText)
       || isAssignmentChangeText(directText) || Boolean(markingSchedulePlan) || Boolean(parseMarkingScheduleCommand(directText)) || Boolean(memberStatusRequest) || undoRequest;
     const quotedRequest = hasDirectRequest ? null : quotedCandidate;
@@ -930,7 +946,9 @@ export async function handleIncomingMessages(socket, { messages }) {
       messageId: processedMessageId, commandText,
       permission: groupAdministrator ? 'GROUP_ADMIN' : panelAdministrator ? 'PANEL_ADMIN' : 'SELF',
       reportChangedMonths: true, fallbackCompetencyId: activeCompetency()?.id }, async () => identity.member
-      ? isAssignmentChangeText(directText)
+      ? hoursRequest
+        ? hoursReport(hoursRequest, directTarget)
+      : isAssignmentChangeText(directText)
         ? await changeExtraAssignment(socket, message, body, directText,
           directTarget.targets?.length ? directTarget.targets : targetMember ? [{ member: targetMember }] : [], identity.member)
       : compoundReplacement && directTarget.targets?.length === 2
@@ -1156,7 +1174,10 @@ Outros atalhos:
 Consultas não contam como alteração. Se os mesmos dados já mudaram, o bot bloqueia a reversão.
 */status* - consulta seu cadastro
 */minhas* - suas marcações
-*/horas @pessoa* - horas e horários confirmados de um militar
+*/banco-de-horas* ou */horas* - resumo das horas extras de todos os militares
+*/horas @militar* - horas e horários confirmados de um militar
+*@Escalante mostrar banco de horas @militar1 @militar2* - resumo de quem foi marcado
+*/horas próximo mês* - consulta outro mês já gerado
 */cronograma* - mostra a ordem e o horário limite de cada militar
 *@Escalante iniciar cronograma dia 25/09/2026 2ª coluna* - programa a fila (administrador configurado no painel WhatsApp)
 */iniciar marcação*, */começar marcação* ou */marcação* - chama pela fila do cronograma salvo, preservando datas e horários (administrador configurado no painel)
@@ -1406,6 +1427,7 @@ async function executeCommand(member, rawBody, { explicitSlash = false, targetMe
   }
   if (requiresTarget && !targetMember) return 'Não identifiquei o militar marcado. Nenhuma marcação foi feita.';
   const commandBody = rawBody.trim().replace(/^\/+/, '').trim();
+  if (parseHoursRequest(commandBody)) return 'Envie */horas* para consultar todos ou */horas @militar* para consultar um militar.';
   const decoratedRequest = extractDisplayPrefix(commandBody);
   if (decoratedRequest.error) return decoratedRequest.error;
   const normalized = normalizeMentionLabel(decoratedRequest.text);
@@ -1605,10 +1627,6 @@ async function executeCommand(member, rawBody, { explicitSlash = false, targetMe
   }
   if (command === 'VAGAS' || /\b(?:VER|MOSTRAR|MOSTRA|QUERO VER)\s+(?:AS\s+)?VAGAS\b/.test(normalized)) return vacanciesWithPdf(member);
   if (command === 'MINHAS' || /\bMINHAS\s+(?:MARCACOES|ESCALAS)\b/.test(normalized)) return memberAssignmentsMessage(member);
-  if (command === 'HORAS' || /^VER\s+HORAS\b/.test(normalized)) {
-    if (!targetMember) return 'Marque o militar na mensagem. Exemplo: */horas @pessoa*.';
-    return memberHoursMessage(targetMember);
-  }
   if (command === 'ESCALA' || /\b(?:MANDA|MANDAR|ENVIA|ENVIAR)\s+(?:A\s+)?ESCALA\b/.test(normalized)) return schedulePdfMessage();
   if (normalized.includes('PASSO A VEZ') || normalized.includes('PASSAR A VEZ')) return registerPass(member);
   const cancellation = normalized.match(/\bCANCELAR?\s+#?(\d+)\b/);
@@ -2370,9 +2388,35 @@ function memberAssignmentsMessage(member) {
   return `*SUAS MARCAÇÕES*\n\n${rows.map((slot) => `ID ${slot.id} — ${dayjs(slot.service_date).format('DD/MM/YYYY')} | ${periodLabel(slot.period)} | 12h | ${slot.service_type === 'ORDINARY' ? 'Ordinário' : 'Extra'}`).join('\n')}\n\n*HORAS EXTRAS NO MÊS:* ${hourSummary(monthHours, hourLimit)}\n\nPara retirar, responda:\n*cancelar ${firstId}*\n\nTambém funciona: /cancelar ${firstId}. Troque ${firstId} pelo ID desejado.`;
 }
 
-function memberHoursMessage(member) {
-  const competency = activeCompetency();
+function hoursReport({ selector }, target) {
+  if (target.error) return 'Não identifiquei todos os militares marcados. Selecione os contatos no WhatsApp usando @.';
+  const request = resolveRequestedMonth(selector, true);
+  if (request.error) return request.error;
+  const members = target.targets.length ? target.targets.map(({ member }) => member) : target.member ? [target.member] : [];
+  const remainder = request.text.replace(/[,.:!?]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!members.length && !/^(?:GERAL|(?:DE\s+)?TODOS(?:\s+OS\s+MILITARES)?|(?:DO\s+)?EFETIVO)?$/.test(remainder)) {
+    return 'Envie */horas* para consultar todos ou marque os contatos com @ para filtrar. Exemplo: */horas @militar1 @militar2*.';
+  }
+  const competency = request.competency ?? activeCompetency();
   if (!competency) return 'Não há mês de escala ativo para consultar as horas.';
+  if (members.length === 1) return memberHoursMessage(members[0], competency);
+
+  const roster = members.length ? members : db.prepare(`SELECT id,rank,operational_name,monthly_hour_limit,hour_limit_exempt FROM members
+    ORDER BY seniority_position IS NULL,seniority_position,operational_name,id`).all();
+  if (!roster.length) return 'Nenhum militar cadastrado para consultar.';
+  const totals = new Map(db.prepare(`SELECT a.member_id, COUNT(*) * 12 AS hours
+    FROM assignments a JOIN service_slots s ON s.id=a.service_slot_id
+    WHERE s.competency_id=? AND a.status='CONFIRMED' AND a.service_type='EXTRAORDINARY'
+    GROUP BY a.member_id`).all(competency.id).map(({ member_id, hours }) => [member_id, hours]));
+  const lines = roster.map((member) => {
+    const hours = totals.get(member.id) ?? 0;
+    const limit = memberHourLimit(member, competency);
+    return `• ${member.rank} ${member.operational_name} — ${limit === null ? `${hours}h confirmadas (sem limite)` : hourSummary(hours, limit)}`;
+  });
+  return `*BANCO DE HORAS EXTRAS*\n*Mês:* ${competency.name}\n\n${lines.join('\n')}`;
+}
+
+function memberHoursMessage(member, competency) {
   const rows = db.prepare(`SELECT s.service_date,s.period FROM assignments a JOIN service_slots s ON s.id=a.service_slot_id
     WHERE a.member_id=? AND a.status='CONFIRMED' AND a.service_type='EXTRAORDINARY'
       AND s.competency_id=? ORDER BY s.service_date,s.period`).all(member.id, competency.id);

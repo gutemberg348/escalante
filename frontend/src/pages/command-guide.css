@@ -1,0 +1,94 @@
+.command-guide,
+.command-group-body,
+.command-group-body ul {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.command-guide-tip {
+  margin: 0 0 16px;
+  color: var(--ui-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.command-group {
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+
+.command-group > summary {
+  min-height: 48px;
+  padding: 14px 16px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.command-group[open] > summary {
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.command-group-body {
+  padding: 14px 16px 16px;
+}
+
+.command-group-body p,
+.command-group-body ul {
+  margin: 0;
+}
+
+.command-group-body p {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ui-muted);
+}
+
+.command-group-body ul {
+  padding: 0;
+  list-style: none;
+}
+
+.command-example {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 9px;
+  background: var(--ui-soft);
+}
+
+.command-example strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.command-example code {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.55 'DM Mono', monospace;
+}
+
+.command-example small {
+  grid-column: 1 / -1;
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+
+@media (max-width: 480px) {
+  .command-example {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+
+  .command-example button.table-button {
+    min-height: 44px;
+  }
+}
