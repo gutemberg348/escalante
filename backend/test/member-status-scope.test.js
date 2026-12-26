@@ -110,3 +110,24 @@ test('invalid scope, nonexistent selection and unauthorized roles write nothing'
   assert.deepEqual(member(), originalMember);
   assert.deepEqual(rosterSnapshot(), before);
 });
+
+test('hours report visibility saves independently from a member schedule', async () => {
+  const before = rosterSnapshot();
+  const originalMember = (await (await fetch(url)).json()).item;
+  assert.equal(originalMember.show_in_hours_report, 1);
+  assert.equal((await patch({ show_in_hours_report: false }, 'SYSTEM_OPERATOR')).status, 403);
+  const hidden = await patch({ show_in_hours_report: false }, 'SCHEDULER');
+  assert.equal(hidden.status, 200);
+  assert.equal(hidden.data.item.show_in_hours_report, 0);
+  const unrelated = await patch({ notes: 'Teste' });
+  assert.equal(unrelated.data.item.show_in_hours_report, 0);
+  const listUrl = new URL(url);
+  listUrl.pathname = '/members';
+  listUrl.searchParams.set('competency_id', competency.id);
+  const { items } = await (await fetch(listUrl)).json();
+  const listed = items.find(({ id }) => id === originalMember.id);
+  assert.equal(listed.show_in_hours_report, 0);
+  assert.equal(listed.monthly_hours, 12);
+  assert.equal((await patch({ show_in_hours_report: true })).data.item.show_in_hours_report, 1);
+  assert.deepEqual(rosterSnapshot(), before);
+});

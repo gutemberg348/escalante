@@ -44,6 +44,7 @@ let replies;
 let socket;
 beforeEach(() => {
   db.exec(`DELETE FROM whatsapp_command_history;
+    DELETE FROM hidden_hours_report_members;
     DELETE FROM assignments;
     DELETE FROM processed_messages;
     DELETE FROM whatsapp_messages;
@@ -1739,9 +1740,9 @@ test('hours without mentions reports the whole roster including zero hours and e
     const reply = replies.at(-1).text;
     assert.match(reply, /BANCO DE HORAS EXTRAS/);
     assert.ok(reply.includes(competency.name));
-    assert.match(reply, /Sgt Remetente — 0h \/ 192h/);
-    assert.match(reply, /Sgt Alex — 24h \/ 96h/);
-    assert.match(reply, /Sgt Outro — 0h \/ 192h/);
+    assert.match(reply, /\*24h confirmadas\* · 3 militares/);
+    assert.match(reply, /Com extras confirmados\*\n• Sgt Alex · \*24h\* \/ 96h/);
+    assert.match(reply, /Sem extras no mês\*\n• Sgt Remetente · \*0h\* \/ 192h\n• Sgt Outro · \*0h\* \/ 192h/);
   }
   assert.equal(db.prepare('SELECT COUNT(*) AS total FROM assignments').get().total, 3);
 });
@@ -1752,8 +1753,8 @@ test('hours with mentions filters, deduplicates contacts and keeps the single-me
   await receive('@Escalante ver banco de horas @Alex e @Outro mês 11', [bot, lid, alex, other]);
   const reply = replies.at(-1).text;
   assert.ok(reply.includes(target.name));
-  assert.match(reply, /Sgt Alex — 12h \/ 192h/);
-  assert.match(reply, /Sgt Outro — 0h \/ 192h/);
+  assert.match(reply, /Sgt Alex · \*12h\* \/ 192h/);
+  assert.match(reply, /Sgt Outro · \*0h\* \/ 192h/);
   assert.doesNotMatch(reply, /Remetente/);
   assert.equal(reply.split('Sgt Alex').length, 2);
   await receive('/horas @Alex mês 11', [alex]);
@@ -1768,6 +1769,29 @@ test('unknown hours contacts never fall back to the full report', async () => {
   await receive('/horas @Militar1 @Militar2', []);
   assert.match(replies.at(-1).text, /usando @/);
   assert.doesNotMatch(replies.at(-1).text, /Sgt Remetente/);
+});
+
+test('hidden members and their hours are excluded from general and mentioned reports', async () => {
+  addConfirmedAssignment({ memberId: 18, serviceType: 'EXTRAORDINARY' });
+  addConfirmedAssignment({ memberId: 1, serviceType: 'EXTRAORDINARY' });
+  db.prepare('INSERT INTO hidden_hours_report_members (member_id) VALUES (18)').run();
+
+  await receive('/banco-de-horas', []);
+  assert.match(replies.at(-1).text, /\*12h confirmadas\* · 2 militares/);
+  assert.doesNotMatch(replies.at(-1).text, /Sgt Alex/);
+
+  await receive('/horas @Alex @Outro', [alex, other]);
+  assert.match(replies.at(-1).text, /\*0h confirmadas\* · 1 militar/);
+  assert.match(replies.at(-1).text, /Sgt Outro/);
+  assert.doesNotMatch(replies.at(-1).text, /Sgt Alex|Remetente/);
+
+  await receive('/horas @Alex', [alex]);
+  assert.match(replies.at(-1).text, /Nenhum dos contatos marcados/);
+  db.prepare('INSERT INTO hidden_hours_report_members (member_id) VALUES (1), (19)').run();
+  await receive('/horas', []);
+  assert.match(replies.at(-1).text, /Nenhum militar está visível/);
+  await receive('/minhas', []);
+  assert.match(replies.at(-1).text, /12h \/ 192h/);
 });
 
 test('a group superadmin without panel permission cannot manage the schedule or generate a month', async () => {

@@ -1174,7 +1174,7 @@ Outros atalhos:
 Consultas não contam como alteração. Se os mesmos dados já mudaram, o bot bloqueia a reversão.
 */status* - consulta seu cadastro
 */minhas* - suas marcações
-*/banco-de-horas* ou */horas* - resumo das horas extras de todos os militares
+*/banco-de-horas* ou */horas* - resumo das horas extras do efetivo visível
 */horas @militar* - horas e horários confirmados de um militar
 *@Escalante mostrar banco de horas @militar1 @militar2* - resumo de quem foi marcado
 */horas próximo mês* - consulta outro mês já gerado
@@ -2399,21 +2399,42 @@ function hoursReport({ selector }, target) {
   }
   const competency = request.competency ?? activeCompetency();
   if (!competency) return 'Não há mês de escala ativo para consultar as horas.';
-  if (members.length === 1) return memberHoursMessage(members[0], competency);
+  const requestedIds = new Set(members.map(({ id }) => id));
+  const roster = db.prepare(`SELECT id,rank,operational_name,monthly_hour_limit,hour_limit_exempt
+    FROM members m WHERE NOT EXISTS (SELECT 1 FROM hidden_hours_report_members h WHERE h.member_id=m.id)
+    ORDER BY seniority_position IS NULL,seniority_position,operational_name,id`).all()
+    .filter((member) => !requestedIds.size || requestedIds.has(member.id));
+  if (!roster.length) {
+    return requestedIds.size
+      ? 'Nenhum dos contatos marcados está visível no banco de horas.'
+      : 'Nenhum militar está visível no banco de horas.';
+  }
+  if (requestedIds.size === 1) return memberHoursMessage(roster[0], competency);
 
-  const roster = members.length ? members : db.prepare(`SELECT id,rank,operational_name,monthly_hour_limit,hour_limit_exempt FROM members
-    ORDER BY seniority_position IS NULL,seniority_position,operational_name,id`).all();
-  if (!roster.length) return 'Nenhum militar cadastrado para consultar.';
   const totals = new Map(db.prepare(`SELECT a.member_id, COUNT(*) * 12 AS hours
     FROM assignments a JOIN service_slots s ON s.id=a.service_slot_id
     WHERE s.competency_id=? AND a.status='CONFIRMED' AND a.service_type='EXTRAORDINARY'
     GROUP BY a.member_id`).all(competency.id).map(({ member_id, hours }) => [member_id, hours]));
-  const lines = roster.map((member) => {
+  const withHours = [];
+  const withoutHours = [];
+  let totalHours = 0;
+  for (const member of roster) {
     const hours = totals.get(member.id) ?? 0;
     const limit = memberHourLimit(member, competency);
-    return `• ${member.rank} ${member.operational_name} — ${limit === null ? `${hours}h confirmadas (sem limite)` : hourSummary(hours, limit)}`;
-  });
-  return `*BANCO DE HORAS EXTRAS*\n*Mês:* ${competency.name}\n\n${lines.join('\n')}`;
+    const lines = hours > 0 ? withHours : withoutHours;
+    lines.push(`• ${member.rank} ${member.operational_name} · ${reportHours(hours, limit)}`);
+    totalHours += hours;
+  }
+  const sections = [
+    `🕒 *BANCO DE HORAS EXTRAS*\n_${competency.name}_\n*${totalHours}h confirmadas* · ${roster.length} ${roster.length === 1 ? 'militar' : 'militares'}`
+  ];
+  if (withHours.length) sections.push(`*Com extras confirmados*\n${withHours.join('\n')}`);
+  if (withoutHours.length) sections.push(`*Sem extras no mês*\n${withoutHours.join('\n')}`);
+  return sections.join('\n\n');
+}
+
+function reportHours(hours, limit) {
+  return `*${hours}h*${limit === null ? ' · sem limite' : ` / ${limit}h`}`;
 }
 
 function memberHoursMessage(member, competency) {
@@ -2431,10 +2452,10 @@ function memberHoursMessage(member, competency) {
   const slots = rows.length
     ? [...slotsByDate.entries()].map(([date, periods]) => {
       const fullDay = periods.includes('DIURNO') && periods.includes('NOTURNO');
-      return `${dayjs(date).format('DD/MM')} — ${fullDay ? '24h' : `${periodLabel(periods[0])} (12h)`}`;
+      return `• ${dayjs(date).format('DD/MM')} — ${fullDay ? '24h' : `${periodLabel(periods[0])} (12h)`}`;
     }).join('\n')
     : 'Nenhum horário confirmado neste mês.';
-  return `*HORAS EXTRAS — ${member.rank} ${member.operational_name}*\n\n*Mês:* ${competency.name}\n*Horas extras:* ${hourSummary(markedHours, hourLimit)}\n\n*SERVIÇOS EXTRAS CONFIRMADOS*\n${slots}`;
+  return `🕒 *HORAS EXTRAS*\n*${member.rank} ${member.operational_name}*\n_${competency.name}_\n\n${reportHours(markedHours, hourLimit)}\n\n*SERVIÇOS EXTRAS CONFIRMADOS*\n${slots}`;
 }
 
 function eligible(member) {

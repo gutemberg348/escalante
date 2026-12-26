@@ -28,7 +28,7 @@ const commandGroups = [
   },
   {
     title: 'Banco de horas',
-    description: 'O resumo soma 12h por extra confirmado no mês. A consulta de um só militar também lista as datas e os turnos.',
+    description: 'O resumo soma 12h por extra confirmado no mês. Em Efetivo, edite o militar para definir se ele aparece no banco de horas do WhatsApp.',
     examples: [
       ['Todos os militares', '/banco-de-horas'],
       ['Outra forma de pedir todos', '@Escalante mostrar banco de horas de todos'],

@@ -16,13 +16,21 @@ const memberSchema = z.object({
   unit_type: z.string().min(1), default_wing_id: z.coerce.number().int().positive().optional().nullable(),
   operational_status: statuses.optional(), authorization_status: authorizations.optional(), active: z.boolean().optional(),
   monthly_hour_limit: z.coerce.number().int().min(12).max(192).optional().nullable(), hour_limit_exempt: z.boolean().optional(),
-  ordinary_eligible: z.boolean().optional(), notes: z.string().optional().nullable()
+  ordinary_eligible: z.boolean().optional(), notes: z.string().optional().nullable(),
+  show_in_hours_report: z.boolean().optional()
 });
 const memberPatchSchema = memberSchema.partial().extend({
   competency_id: z.coerce.number().int().positive().optional().nullable(),
   apply_to_selected_schedule: z.boolean().optional().default(true)
 });
-const base = `SELECT m.*, w.name AS wing_name FROM members m LEFT JOIN wings w ON w.id=m.default_wing_id`;
+const memberFields = `m.*, NOT EXISTS (SELECT 1 FROM hidden_hours_report_members h WHERE h.member_id=m.id) AS show_in_hours_report`;
+const base = `SELECT ${memberFields}, w.name AS wing_name FROM members m LEFT JOIN wings w ON w.id=m.default_wing_id`;
+const memberById = (id) => db.prepare(`SELECT ${memberFields} FROM members m WHERE m.id=?`).get(id);
+
+function saveHoursReportVisibility(memberId, visible) {
+  if (visible === false) db.prepare('INSERT OR IGNORE INTO hidden_hours_report_members (member_id) VALUES (?)').run(memberId);
+  if (visible === true) db.prepare('DELETE FROM hidden_hours_report_members WHERE member_id=?').run(memberId);
+}
 
 function phoneVariants(phoneNumber) {
   if (!phoneNumber) return [];
@@ -67,7 +75,7 @@ router.get('/', (req, res, next) => {
     const competency = db.prepare('SELECT * FROM competencies WHERE id=?').get(competencyId);
     if (!competency) return res.status(404).json({ message: 'Competência não encontrada.' });
     const monthlyHourLimit = Math.min(Number(competency.current_hour_limit || 192), 192);
-    const items = db.prepare(`SELECT m.*,w.name AS wing_name,COALESCE(hours.marked_hours,0) AS monthly_hours,
+    const items = db.prepare(`SELECT ${memberFields},w.name AS wing_name,COALESCE(hours.marked_hours,0) AS monthly_hours,
       CASE WHEN m.hour_limit_exempt=1 THEN NULL ELSE COALESCE(m.monthly_hour_limit,?) END AS effective_hour_limit
       FROM members m LEFT JOIN wings w ON w.id=m.default_wing_id
       LEFT JOIN (SELECT a.member_id,COUNT(a.id)*12 AS marked_hours FROM assignments a
@@ -119,19 +127,20 @@ router.post('/', allow('ADMIN','SCHEDULER'), async (req, res, next) => {
       VALUES (@rank,@operational_name,@full_name,@phone_number,@whatsapp_jid,@seniority_position,@unit_type,@default_wing_id,@operational_status,@authorization_status,@active,@monthly_hour_limit,@hour_limit_exempt,@ordinary_eligible,@notes,@created_at,@updated_at)`)
         .run(record);
       synchronizeWhatsAppIdentities(inserted.lastInsertRowid, record.phone_number, record.whatsapp_jid);
+      saveHoursReportVisibility(inserted.lastInsertRowid, input.show_in_hours_report);
       return inserted;
     })();
-    let item = db.prepare('SELECT * FROM members WHERE id=?').get(result.lastInsertRowid);
-    await discoverMemberWhatsAppJid(item.id).catch(() => null);
-    item = db.prepare('SELECT * FROM members WHERE id=?').get(result.lastInsertRowid); audit({ userId: req.user.id, action: 'CREATE', entityType: 'MEMBER', entityId: item.id, after: item, req });
+    await discoverMemberWhatsAppJid(result.lastInsertRowid).catch(() => null);
+    const item = memberById(result.lastInsertRowid);
+    audit({ userId: req.user.id, action: 'CREATE', entityType: 'MEMBER', entityId: item.id, after: item, req });
     res.status(201).json({ item });
   } catch (error) { next(error); }
 });
 router.patch('/:id', allow('ADMIN','SCHEDULER'), async (req, res, next) => {
   try {
     const parsed = memberPatchSchema.parse(req.body);
-    const { competency_id: competencyId = null, apply_to_selected_schedule: applyToSelectedSchedule, ...input } = parsed;
-    const old = db.prepare('SELECT * FROM members WHERE id=?').get(req.params.id);
+    const { competency_id: competencyId = null, apply_to_selected_schedule: applyToSelectedSchedule, show_in_hours_report: showInHoursReport, ...input } = parsed;
+    const old = memberById(req.params.id);
     if (!old) return res.status(404).json({ message: 'Militar não encontrado.' });
     const competency = competencyId
       ? db.prepare('SELECT * FROM competencies WHERE id=? AND generated_at IS NOT NULL').get(competencyId)
@@ -174,6 +183,7 @@ router.patch('/:id', allow('ADMIN','SCHEDULER'), async (req, res, next) => {
       if (phoneChanged) db.prepare('DELETE FROM member_whatsapp_identities WHERE member_id=?').run(merged.id);
       db.prepare(`UPDATE members SET rank=@rank,operational_name=@operational_name,full_name=@full_name,phone_number=@phone_number,whatsapp_jid=@whatsapp_jid,unit_type=@unit_type,default_wing_id=@default_wing_id,operational_status=@operational_status,authorization_status=@authorization_status,active=@active,monthly_hour_limit=@monthly_hour_limit,hour_limit_exempt=@hour_limit_exempt,ordinary_eligible=@ordinary_eligible,notes=@notes,updated_at=@updated_at WHERE id=@id`).run(merged);
       synchronizeWhatsAppIdentities(merged.id, merged.phone_number, merged.whatsapp_jid);
+      saveHoursReportVisibility(merged.id, showInHoursReport);
     })();
     await discoverMemberWhatsAppJid(merged.id).catch(() => null);
     if (applyToSelectedSchedule && competency && old.operational_status !== 'ACTIVE' && merged.operational_status === 'ACTIVE') {
@@ -186,7 +196,7 @@ router.patch('/:id', allow('ADMIN','SCHEDULER'), async (req, res, next) => {
         })
       };
     }
-    const item = db.prepare('SELECT * FROM members WHERE id=?').get(req.params.id); audit({ userId:req.user.id, action:'UPDATE', entityType:'MEMBER', entityId:item.id, before:old, after:{ ...item, statusEffect, applyToSelectedSchedule }, req });
+    const item = memberById(req.params.id); audit({ userId:req.user.id, action:'UPDATE', entityType:'MEMBER', entityId:item.id, before:old, after:{ ...item, statusEffect, applyToSelectedSchedule }, req });
     res.json({ item, statusEffect, schedulePreserved: !applyToSelectedSchedule, competency: competency ? { id: competency.id, name: competency.name } : null });
   } catch (error) { next(error); }
 });

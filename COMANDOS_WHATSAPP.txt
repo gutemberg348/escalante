@@ -142,8 +142,10 @@ Somente "12h" não define o turno; escreva dia ou noite.
    /banco-de-horas
    /horas
    @Escalante mostrar banco de horas de todos
-   Mostram o total de horas extras confirmadas de todos os militares no mês.
+   Mostram o total de horas extras confirmadas dos militares visíveis no mês.
    Cada turno extra confirmado soma 12 horas.
+   Em Efetivo, use Editar e desmarque "Mostrar no banco de horas" para ocultar
+   um militar tanto na lista geral quanto nas consultas por menção.
 
    /horas @Militar
    Mostra também as datas e os turnos do militar marcado.

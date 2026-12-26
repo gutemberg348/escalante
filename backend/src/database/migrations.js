@@ -354,6 +354,14 @@ const migrations = [
       DROP TABLE wing_month_overrides;
       ALTER TABLE wing_month_overrides_new RENAME TO wing_month_overrides;`);
     }
+  },
+  {
+    version: '021_member_hours_report_visibility',
+    apply() {
+      db.exec(`CREATE TABLE IF NOT EXISTS hidden_hours_report_members (
+        member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE
+      );`);
+    }
   }
 ];
 
