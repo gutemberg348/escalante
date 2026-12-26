@@ -52,17 +52,62 @@ body { background: var(--ui-bg); color: var(--ui-text); }
 .shell .topbar button.theme-toggle:hover { border-color: var(--ui-accent); background: var(--ui-selection); }
 .shell :is(.theme-toggle, .mobile-menu-toggle, .mobile-menu-close) svg { display: block; flex: 0 0 22px; width: 22px; height: 22px; }
 .shell :is(.theme-toggle, .mobile-menu-toggle, .mobile-menu-close):focus-visible { outline: 3px solid var(--ui-focus); outline-offset: 3px; }
-.shell>.app-sidebar { position: sticky; top: 0; align-self: start; height: 100vh; height: 100dvh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #42637d transparent; background: #112c43; padding: 26px 16px 20px; box-shadow: none; }
+.shell>.app-sidebar { position: sticky; top: 0; align-self: start; height: 100vh; height: 100dvh; overflow: hidden; background: #10283d; padding: 24px 16px 18px; box-shadow: none; }
+.app-sidebar :is(.sidebar-head, .nav-label, .sidebar-foot) { flex-shrink: 0; }
 .app-sidebar .brand { margin: 0; }
+.app-sidebar .brand-mark { border-radius: 10px; background: #a7e4f8; color: #10283d; font: 800 19px Manrope, Arial, sans-serif; }
 .app-sidebar .brand .brand-name { display: inline; }
-.app-sidebar .nav-label { display: block; margin-top: 32px; font-size: 10px; }
-.shell>.app-sidebar nav { display: grid; flex: 0 0 auto; gap: 6px; overflow: visible; }
-.shell>.app-sidebar nav a { width: 100%; height: 48px; padding: 0 14px; gap: 12px; border-radius: 10px; justify-content: flex-start; text-align: left; }
+.app-sidebar .nav-label { display: block; margin: 22px 10px 9px; color: #9fb6ca; font-size: 10px; }
+.shell>.app-sidebar nav {
+  display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; gap: 3px; padding: 0;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #42637d transparent;
+}
+.shell>.app-sidebar nav a {
+  width: 100%; min-height: 44px; flex: 0 0 auto; padding: 0 10px; gap: 10px;
+  border: 1px solid transparent; border-radius: 9px; justify-content: flex-start; text-align: left;
+  color: #c9daea;
+}
 .app-sidebar .nav-link-label { display: inline; font-size: 13px; }
-.app-sidebar .nav-icon { display: flex; justify-content: center; align-items: center; flex: 0 0 22px; width: 22px; }
-.app-sidebar .navigation-svg { display: block; width: 22px; height: 22px; }
-.app-sidebar nav a.active { background: #244e6b; box-shadow: inset 3px 0 #62cdf4; color: #fff; }
-.app-sidebar .sidebar-foot { padding-top: 28px; }
+.app-sidebar .nav-icon {
+  display: grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; margin: 0;
+  background: transparent; border: 0; border-radius: 7px; color: #a1b9ce;
+}
+.app-sidebar .navigation-svg { display: block; width: 19px; height: 19px; }
+.shell>.app-sidebar nav a:hover { background: #19384e; color: #fff; }
+.shell>.app-sidebar nav a.active { background: #1b405a; border-color: #355c73; box-shadow: none; color: #fff; }
+.app-sidebar nav a.active .nav-icon { background: #28536e; color: #b1eeff; }
+.app-sidebar .sidebar-foot { padding-top: 12px; }
+.sidebar-account {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 9px;
+  padding: 10px;
+  border: 1px solid #2d4c62;
+  border-radius: 12px;
+  background: #163247;
+}
+.sidebar-account-avatar {
+  display: grid; place-items: center; width: 36px; height: 36px;
+  border: 1px solid #457089; border-radius: 10px;
+  background: #264d65; color: #d6f3ff; font-size: 12px; font-weight: 800;
+}
+.sidebar-account-identity { min-width: 0; display: grid; gap: 2px; }
+.sidebar-account-identity strong {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere;
+  color: #f1f7fd; font-size: 12px; line-height: 1.35;
+}
+.sidebar-account-identity span { color: #abc3d5; font-size: 11px; line-height: 1.3; }
+.shell .app-sidebar button.sidebar-logout {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 44px; padding: 0 9px;
+  border: 1px solid #3b5b71; border-radius: 8px; background: #1b3b52;
+  color: #e2eef6; box-shadow: none; font-size: 12px;
+}
+.shell .app-sidebar button.sidebar-logout:hover { background: #244a64; border-color: #6289a3; transform: none; }
+.app-sidebar .sidebar-logout .navigation-svg { width: 16px; height: 16px; }
+.app-sidebar :is(nav a, .sidebar-logout):focus-visible { outline: 2px solid #9cdcff; outline-offset: -2px; }
 
 /* Antiguidade uses its own responsive grid instead of the legacy table rules. */
 .priority-panel { min-width: 0; border: 1px solid var(--ui-border); border-radius: 16px; background: var(--ui-surface); }
@@ -116,7 +161,7 @@ body { background: var(--ui-bg); color: var(--ui-text); }
   .automation-card, .automation-card label, .password-form label { min-width: 0; }
 }
 @media (max-width: 950px) {
-  .shell>.app-sidebar { position: fixed; align-self: auto; top: 0; height: 100dvh; padding: 20px 16px; width: min(310px, calc(100vw - 32px)); gap: 0; border-radius: 0 20px 20px 0; }
+  .shell>.app-sidebar { position: fixed; align-self: auto; top: 0; height: 100dvh; padding: 20px 16px max(16px, env(safe-area-inset-bottom)); width: min(310px, calc(100vw - 32px)); gap: 0; border-radius: 0 20px 20px 0; }
   .shell .topbar button.mobile-menu-toggle, .shell .app-sidebar button.mobile-menu-close { display: inline-flex; }
   .shell .app-sidebar button.mobile-menu-close { border-color: #49647a; color: #d3e3ee; background: #203f58; }
   .shell>.app-sidebar nav a { width: 100%; }

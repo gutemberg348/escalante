@@ -1,94 +1,246 @@
-.command-guide,
-.command-group-body,
-.command-group-body ul {
+.command-page {
+  --copy-success-bg: #e5f6ec;
+  --copy-success-border: #8ccba8;
+  --copy-success-text: #14633d;
+  max-width: 960px;
+  margin-inline: auto;
+  color: var(--ui-text);
+}
+
+html[data-theme="dark"] .command-page {
+  --copy-success-bg: #183e31;
+  --copy-success-border: #407e60;
+  --copy-success-text: #a8ebc7;
+}
+
+.command-page .command-header {
+  display: block;
+  margin: 0 0 18px;
+}
+
+.command-page .command-header h1 {
+  margin: 0 0 6px;
+  color: var(--ui-text);
+  font-size: clamp(23px, 4vw, 32px);
+}
+
+.command-page .command-header p {
+  color: var(--ui-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.command-guide {
   display: grid;
   gap: 10px;
   min-width: 0;
 }
 
 .command-guide-tip {
-  margin: 0 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 20px;
+  padding: 9px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--ui-selection);
   color: var(--ui-muted);
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.command-guide-tip kbd {
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--ui-surface);
+  color: var(--ui-accent);
+  font: 700 15px 'DM Mono', monospace;
 }
 
 .command-group {
   border: 1px solid var(--ui-border);
-  border-radius: 12px;
+  border-radius: 13px;
   background: var(--ui-surface);
-  color: var(--ui-text);
+  box-shadow: 0 2px 6px #132a4608;
 }
 
 .command-group > summary {
-  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 51px;
   padding: 14px 16px;
+  border-radius: 12px;
   cursor: pointer;
   font-size: 14px;
   font-weight: 800;
+  list-style: none;
+}
+
+.command-group > summary::-webkit-details-marker { display: none; }
+
+.command-group > summary:hover { background: var(--ui-soft); }
+
+.command-group > summary:focus-visible {
+  outline: 3px solid var(--ui-focus);
+  outline-offset: 2px;
 }
 
 .command-group[open] > summary {
   border-bottom: 1px solid var(--ui-border);
+  border-radius: 12px 12px 0 0;
+  background: var(--ui-selection);
+}
+
+.command-chevron {
+  flex: 0 0 8px;
+  height: 8px;
+  margin: 0 3px 4px 0;
+  border: solid var(--ui-accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.command-group[open] .command-chevron {
+  margin-bottom: 0;
+  transform: rotate(225deg);
 }
 
 .command-group-body {
-  padding: 14px 16px 16px;
+  padding: 12px 14px 14px;
 }
 
-.command-group-body p,
-.command-group-body ul {
-  margin: 0;
-}
-
-.command-group-body p {
-  font-size: 13px;
-  line-height: 1.5;
+.command-group-body > p {
+  margin: 0 2px 12px;
+  font-size: 12px;
+  line-height: 1.55;
   color: var(--ui-muted);
 }
 
-.command-group-body ul {
+.command-group-body > ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .command-example {
+  min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 6px 14px;
-  padding: 12px;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  grid-template-areas: 'label copy' 'command copy';
+  align-items: start;
+  gap: 4px 12px;
+  padding: 10px 12px;
   border: 1px solid var(--ui-border);
   border-radius: 9px;
   background: var(--ui-soft);
 }
 
 .command-example strong {
-  display: block;
-  margin-bottom: 4px;
+  grid-area: label;
   font-size: 12px;
 }
 
 .command-example code {
-  display: block;
+  grid-area: command;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: 12px/1.55 'DM Mono', monospace;
 }
 
-.command-example small {
+.command-page .command-example > button.command-copy-button {
+  grid-area: copy;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 94px;
+  min-height: 44px;
+  padding: 0 9px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-surface);
+  color: var(--ui-accent);
+  box-shadow: none;
+  font-size: 12px;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.command-page .command-example > button.command-copy-button:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-selection);
+  transform: none;
+}
+
+.command-page .command-example > button.command-copy-button.is-copied {
+  border-color: var(--copy-success-border);
+  background: var(--copy-success-bg);
+  color: var(--copy-success-text);
+}
+
+.command-copy-icon {
+  position: relative;
+  width: 14px;
+  height: 14px;
+}
+
+.command-copy-icon::before,
+.command-copy-icon::after {
+  content: '';
+  position: absolute;
+  width: 9px;
+  height: 10px;
+  border: 1.4px solid currentColor;
+  border-radius: 2px;
+}
+
+.command-copy-icon::before { inset: 0 auto auto 0; }
+.command-copy-icon::after { inset: auto 0 0 auto; background: var(--ui-surface); }
+.command-copy-button:hover .command-copy-icon::after { background: var(--ui-selection); }
+.is-copied .command-copy-icon::before { content: none; }
+.command-copy-button.is-copied .command-copy-icon::after {
+  inset: 1px auto auto 5px;
+  width: 5px;
+  height: 10px;
+  border-width: 0 2px 2px 0;
+  border-radius: 0;
+  background: transparent;
+  transform: rotate(45deg);
+}
+
+.command-copy-hint {
   grid-column: 1 / -1;
   color: var(--ui-muted);
   font-size: 12px;
 }
 
-@media (max-width: 480px) {
+.command-copy-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
   .command-example {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: start;
+    grid-template-areas: 'label copy' 'command command';
+    align-items: center;
+    padding-top: 4px;
   }
 
-  .command-example button.table-button {
-    min-height: 44px;
+  .command-page .command-example > button.command-copy-button {
+    border-color: transparent;
+    background: transparent;
   }
 }

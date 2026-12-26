@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './command-guide.css';
 
 const commandGroups = [
@@ -123,49 +123,58 @@ const commandGroups = [
 
 function CommandExample({ label, command }) {
   const example = useRef(null);
+  const feedbackTimer = useRef(null);
   const [status, setStatus] = useState('');
+  const copied = status === 'copied';
+
+  useEffect(() => () => window.clearTimeout(feedbackTimer.current), []);
 
   async function copyCommand() {
+    window.clearTimeout(feedbackTimer.current);
     try {
       await navigator.clipboard.writeText(command);
-      setStatus('Copiado');
+      setStatus('copied');
+      feedbackTimer.current = window.setTimeout(() => setStatus(''), 2500);
     } catch {
+      if (!example.current) return;
       const selection = window.getSelection();
       const range = document.createRange();
       range.selectNodeContents(example.current);
       selection?.removeAllRanges();
       selection?.addRange(range);
-      setStatus('Texto selecionado. Copie pelo menu do dispositivo.');
+      setStatus('selected');
     }
   }
 
   return <li className="command-example">
-    <div>
-      <strong>{label}</strong>
-      <code ref={example}>{command}</code>
-    </div>
-    <button type="button" className="table-button" aria-label={`Copiar comando para ${label.toLowerCase()}`} onClick={copyCommand}>Copiar</button>
-    {status && <small role="status">{status}</small>}
+    <strong>{label}</strong>
+    <code ref={example}>{command}</code>
+    <button type="button" className={`command-copy-button${copied ? ' is-copied' : ''}`}
+      aria-label={copied ? 'Comando copiado' : `Copiar “${label}”`} onClick={copyCommand}>
+      <span className="command-copy-icon" aria-hidden="true" />
+      {copied ? 'Copiado' : 'Copiar'}
+    </button>
+    <small className={status === 'selected' ? 'command-copy-hint' : 'command-copy-announcement'} role="status">
+      {copied ? 'Modelo copiado.' : status === 'selected' ? 'Texto selecionado. Copie pelo menu do dispositivo.' : ''}
+    </small>
   </li>;
 }
 
 export default function CommandGuide() {
-  return <>
-    <header className="page-header">
-      <div>
-        <h1>Comandos do WhatsApp</h1>
-        <p>Abra um tipo de comando, copie um modelo e ajuste o dia, o turno e o mês antes de enviar.</p>
-      </div>
+  return <div className="command-page">
+    <header className="command-header">
+      <h1>Comandos do WhatsApp</h1>
+      <p>Escolha uma categoria e copie o modelo que você quer usar.</p>
     </header>
-    <p className="command-guide-tip">No WhatsApp, digite @ e selecione o Escalante e os contatos que aparecem no modelo. Os comandos com barra chamam o bot diretamente.</p>
+    <p className="command-guide-tip"><kbd>@</kbd><span>Ao colar no WhatsApp, selecione os contatos com <strong>@</strong> e ajuste a data e o turno.</span></p>
     <section className="command-guide" aria-label="Tipos de comando">
       {commandGroups.map(({ title, description, examples }) => <details key={title} className="command-group">
-        <summary>{title}</summary>
+        <summary><span>{title}</span><span className="command-chevron" aria-hidden="true" /></summary>
         <div className="command-group-body">
           <p>{description}</p>
           <ul>{examples.map(([label, command]) => <CommandExample key={command} label={label} command={command} />)}</ul>
         </div>
       </details>)}
     </section>
-  </>;
+  </div>;
 }
