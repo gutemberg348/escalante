@@ -1,20 +1,43 @@
 import PDFDocument from 'pdfkit';
 import dayjs from 'dayjs';
 import { db } from '../database/index.js';
+import { edenioAssignmentSuffix, isColonelAssignment } from '../../../shared/colonel-assignment.js';
 
 const weekdays = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const colors = {
   navy: '#173750', teal: '#245e79', paleYellow: '#fff4b8', closedBackground: '#fbe8e9', closedText: '#8c2633',
   closedHeader: '#dac500', grid: '#6993a6', lightGrid: '#afc4ce', vacancy: '#d51f32',
   vacancyBackground: '#eaf7ee', vacancyText: '#14532d', special: '#d3202d', text: '#23343d', muted: '#657680',
+  colonelExtra: '#1972a5',
 };
 
 function fitText(document, text, x, y, width, height, options = {}) {
-  const fontSize = options.fontSize ?? 5.1;
-  document.font(options.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(fontSize)
-    .fillColor(options.color ?? colors.text)
-    .text(String(text ?? ''), x + 2, y + Math.max(1, (height - fontSize) / 2 - 0.6), {
-      width: width - 4, height: height - 1, align: options.align ?? 'left', ellipsis: true, lineBreak: false
+  const label = options.keepSuffix ? String(text ?? '').replace(/\s+/g, ' ').trim() : String(text ?? '');
+  let fontSize = options.fontSize ?? 5.1;
+  document.font(options.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(fontSize);
+  if (options.keepSuffix) {
+    const textWidth = width - 4;
+    const measuredWidth = document.widthOfString(label);
+    if (measuredWidth > textWidth) {
+      const fittedSize = fontSize * textWidth / measuredWidth;
+      if (fittedSize < 4) {
+        // Give long names and the note one line each within the same cell.
+        const name = label.slice(0, -options.keepSuffix.length);
+        const nameSize = Math.min(4.7, fontSize * textWidth / document.widthOfString(name));
+        const halfHeight = height / 2;
+        const line = { ...options, keepSuffix: null, measuredLine: true };
+        fitText(document, name, x, y, width, halfHeight, { ...line, fontSize: nameSize });
+        fitText(document, options.keepSuffix.trimStart(), x, y + halfHeight, width, halfHeight, { ...line, fontSize: 4.2 });
+        return;
+      }
+      fontSize = fittedSize;
+      document.fontSize(fontSize);
+    }
+  }
+  document.fillColor(options.color ?? colors.text)
+    .text(label, x + 2, y + Math.max(1, (height - fontSize) / 2 - 0.6), {
+      width: options.keepSuffix || options.measuredLine ? undefined : width - 4,
+      height: height - 1, align: options.align ?? 'left', ellipsis: true, lineBreak: false
     });
 }
 
@@ -35,10 +58,14 @@ export function assignmentCellsBySlot(competencyId) {
     FROM assignments a JOIN service_slots s ON s.id=a.service_slot_id JOIN members m ON m.id=a.member_id
     WHERE s.competency_id=? AND a.status='CONFIRMED'
     ORDER BY a.service_slot_id,a.position_number`).all(competencyId)) {
-    const cells = cellsBySlot.get(row.service_slot_id) ?? { names: [], types: [] };
+    const cells = cellsBySlot.get(row.service_slot_id) ?? { names: [], types: [], colonelExtras: [] };
     const suffix = String(row.display_prefix ?? '').trim();
-    cells.names[row.position_number - 1] = `${row.rank} ${row.operational_name}${suffix ? ` (${suffix})` : ''}`;
-    cells.types[row.position_number - 1] = row.service_type;
+    const index = row.position_number - 1;
+    const colonelExtra = isColonelAssignment(row.service_type, suffix);
+    const observation = colonelExtra ? edenioAssignmentSuffix : suffix ? ` (${suffix})` : '';
+    cells.names[index] = `${row.rank} ${row.operational_name}${observation}`;
+    cells.types[index] = row.service_type;
+    cells.colonelExtras[index] = colonelExtra;
     cellsBySlot.set(row.service_slot_id, cells);
   }
   return cellsBySlot;
@@ -109,7 +136,7 @@ export function buildSchedulePdf({ competency, slots }) {
 
       for (let periodIndex = 0; periodIndex < day.slots.length; periodIndex += 1) {
         const slot = day.slots[periodIndex];
-        const { names = [], types: memberTypes = [] } = assignmentCells.get(slot.id) ?? {};
+        const { names = [], types: memberTypes = [], colonelExtras = [] } = assignmentCells.get(slot.id) ?? {};
         const openFourth = Number(slot.current_capacity) >= 4 || names[3];
         const openThird = Number(slot.current_capacity) >= 3 || names[2];
         const openFifth = Number(slot.current_capacity) >= 5 || names[4];
@@ -127,7 +154,9 @@ export function buildSchedulePdf({ competency, slots }) {
           const closed = (tableColumn === 5 && !openThird) || (tableColumn === 6 && !openFourth) || (tableColumn === 7 && !openFifth);
           const vacancy = tableColumn >= 3 && values[column] === 'VAGA';
           const assignmentType = column > 0 ? memberTypes[column - 1] : null;
-          const extraAssignment = assignmentType === 'EXTRAORDINARY';
+          const colonelExtra = colonelExtras[column - 1];
+          const serviceColor = colonelExtra ? colors.colonelExtra
+            : assignmentType === 'EXTRAORDINARY' || (column === 0 && special) ? colors.special : colors.text;
           drawCell(document, {
             x, y: periodY, width: columnWidths[tableColumn], height: rowHeight,
             fill: closed ? colors.closedBackground : vacancy ? colors.vacancyBackground : dayFill,
@@ -135,7 +164,8 @@ export function buildSchedulePdf({ competency, slots }) {
           });
           fitText(document, values[column], x, periodY, columnWidths[tableColumn], rowHeight, {
             bold: column === 0 && special || vacancy || closed, fontSize: 4.9,
-            color: closed ? colors.closedText : vacancy ? colors.vacancyText : extraAssignment || column === 0 && special ? colors.special : colors.text,
+            keepSuffix: colonelExtra ? edenioAssignmentSuffix : null,
+            color: closed ? colors.closedText : vacancy ? colors.vacancyText : serviceColor,
             align: column === 0 || vacancy || closed ? 'center' : 'left'
           });
           x += columnWidths[tableColumn];

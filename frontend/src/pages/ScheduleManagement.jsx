@@ -8,6 +8,7 @@ import ConfirmationDialog from '../components/ConfirmationDialog.jsx';
 import ObservationDialog from '../components/ObservationDialog.jsx';
 import ScheduleChangeNotice from '../components/ScheduleChangeNotice.jsx';
 import { scheduleContext, serviceTypeLabel } from '../utils/schedule-context.js';
+import { edenioAssignmentSuffix, isColonelAssignment } from '../../../shared/colonel-assignment.js';
 
 const dateLabel = (date) => new Date(`${date}T00:00`).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', weekday: 'short' });
 const periodLabel = (period) => period === 'DIURNO' ? 'Dia · 07h às 19h' : 'Noite · 19h às 07h';
@@ -279,7 +280,7 @@ export default function ScheduleManagement() {
         <p>{review.destination.assignment ? `Trocará de lugar com ${review.destination.assignment.rank} ${review.destination.assignment.operationalName}.` : 'O destino está vago.'} Os tipos de serviço permanecem iguais.</p></>}
       {(review.kind === 'TYPE' || (review.kind === 'SAVE' && review.assignment && review.assignment.serviceType !== review.payload.serviceType)) && <p className="service-type-warning">
         <strong>{serviceTypeLabel(review.assignment.serviceType)} → {serviceTypeLabel(review.payload.serviceType)}</strong><br />
-        {review.payload.serviceType === 'EXTRAORDINARY' ? 'O nome ficará vermelho e este turno passará a contar 12 horas extras.' : 'O nome ficará preto e este turno deixará de contar como extra.'}
+        {review.payload.serviceType === 'EXTRAORDINARY' ? 'Este turno passará a contar 12 horas extras.' : 'Este turno deixará de contar como extra.'}
       </p>}
       <p>Confira o mês e a data acima. A alteração vale somente para os serviços informados.</p>
     </ConfirmationDialog>}
@@ -295,9 +296,12 @@ function ScheduleCell({ slot, position, assignment, locked, editable, canOpen, o
       aria-label={`Fechar vaga da ${position}ª coluna, ${periodLabel(slot.period)}, ${dateLabel(slot.service_date)}`}>Fechar vaga</button>}
   </div>}</div>;
   const extraAssignment = assignment.serviceType === 'EXTRAORDINARY';
-  return <div className={`roster-position is-occupied ${extraAssignment ? 'is-extra' : ''}`}>
-    <div className="roster-position-heading"><span className={`roster-service-type ${extraAssignment ? 'is-extra' : ''}`}>{extraAssignment ? 'Extra' : 'Ordinário'}</span></div>
-    <strong className="roster-member-name">{assignment.rank} {assignment.operationalName}{assignment.displayPrefix ? ` (${assignment.displayPrefix})` : ''}</strong>
+  const colonelExtra = isColonelAssignment(assignment.serviceType, assignment.displayPrefix);
+  const style = colonelExtra ? 'is-colonel-extra' : extraAssignment ? 'is-extra' : '';
+  const observation = colonelExtra ? edenioAssignmentSuffix : assignment.displayPrefix ? ` (${assignment.displayPrefix})` : '';
+  return <div className={`roster-position is-occupied ${style}`}>
+    <div className="roster-position-heading"><span className={`roster-service-type ${style}`}>{extraAssignment ? 'Extra' : 'Ordinário'}</span></div>
+    <strong className="roster-member-name">{assignment.rank} {assignment.operationalName}{observation}</strong>
     {editable && <div className="roster-actions">
       <button type="button" className="roster-action roster-replace" disabled={actionPending} aria-label={`Trocar militar da ${position}ª coluna, ${periodLabel(slot.period)}, ${dateLabel(slot.service_date)}`} onClick={onReplace}>Trocar</button>
       <button type="button" className="roster-action" disabled={actionPending} onClick={onMove}>Mover</button>

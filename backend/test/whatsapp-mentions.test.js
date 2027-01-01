@@ -106,6 +106,69 @@ function addConfirmedAssignment({ memberId = 18, day = 20, period = 'NOTURNO', s
 }
 const phrase = '@Escalante marque @Alex Bombeiro no dia 20, 24 horas';
 
+test('recognizes a colonel assignment, books an extra and emphasizes the selected shift', async () => {
+  await receive('@Escalante escalado pelo coronol edenio @Alex Bombeiro dia 25 dia');
+
+  const assignment = db.prepare('SELECT member_id,service_type,display_prefix,service_slot_id FROM assignments').get();
+  assert.equal(assignment.member_id, 18);
+  assert.equal(assignment.service_type, 'EXTRAORDINARY');
+  assert.equal(assignment.display_prefix, 'Escalado pelo TC Edênio');
+  const cells = assignmentCellsBySlot(competency.id).get(assignment.service_slot_id);
+  assert.equal(cells.names[0], 'Sgt Alex (escalado pelo TC Edênio)');
+  assert.equal(cells.colonelExtras[0], true);
+  assert.match(replies[0].text, /\*Dia 25 dia 12hrs\* — confirmado\./);
+  assert.doesNotMatch(replies[0].text, /Use .*\/minhas/);
+});
+
+test('accepts short colonel commands with the same label after the member name', async () => {
+  for (const text of [
+    '@Escalante TC Edenio @Alex dia 25',
+    '@Escalante Ten Cel Edênio @Alex dia 26 noite',
+    '@Escalante pelo coronel Edênio @Alex dia 27 dia',
+    '@Escalante marque @Alex dia 28 dia (T.C. Edênio)',
+    '/coronel Edênio @Alex dia 29 noite'
+  ]) {
+    await receive(text);
+    assert.match(replies.at(-1).text, /\*Sgt Alex \(escalado pelo TC Edênio\)\*/);
+    assert.match(replies.at(-1).text, /confirmado/);
+  }
+  assert.deepEqual(assignedIds(), [18, 18, 18, 18, 18, 18]);
+  const cells = [...assignmentCellsBySlot(competency.id).values()];
+  assert.ok(cells.every((cell) => cell.names[0] === 'Sgt Alex (escalado pelo TC Edênio)' && cell.colonelExtras[0]));
+});
+
+test('keeps TC Edênio as the written recipient of a regular booking', async () => {
+  db.prepare("UPDATE members SET operational_name='TC Edênio' WHERE id=18").run();
+  await receive('/marcar TC Edênio dia 25 noite', []);
+  assert.deepEqual(assignedIds(), [18]);
+  assert.equal(db.prepare('SELECT display_prefix FROM assignments').get().display_prefix, null);
+});
+
+test('records the colonel on an existing extra in a full shift and leaves the ordinary assignment in place', async () => {
+  addConfirmedAssignment({ memberId: 19, serviceType: 'ORDINARY' });
+  addConfirmedAssignment({ memberId: 18, serviceType: 'EXTRAORDINARY' });
+
+  await receive('@Escalante marque @Alex dia 20 noite (escalado pelo TC Edênio)');
+  await receive('@Escalante designado pelo tenente-coronel Edênio @Outro dia 20 noite', [bot, other]);
+
+  assert.deepEqual(db.prepare('SELECT member_id,position_number,service_type,display_prefix FROM assignments ORDER BY position_number').all(), [
+    { member_id: 19, position_number: 1, service_type: 'ORDINARY', display_prefix: null },
+    { member_id: 18, position_number: 2, service_type: 'EXTRAORDINARY', display_prefix: 'Escalado pelo TC Edênio' }
+  ]);
+  assert.match(replies[0].text, /\*Dia 20 noite 12hrs\* — confirmado\./);
+  assert.match(replies[1].text, /somente para serviços extras/);
+});
+
+test('accepts full-day colonel bookings by written name and abbreviates both full-day confirmations', async () => {
+  await receive('/colocado pelo Ten Cel Edênio Sgt Alex dia 25', []);
+  await receive('/marcar dia 26 24h', []);
+
+  assert.deepEqual(assignedIds(), [18, 18, 1, 1]);
+  assert.match(replies[0].text, /\*Dia 25\* — confirmado\./);
+  assert.match(replies[1].text, /\*Dia 26\* — confirmado\./);
+  assert.doesNotMatch(replies[1].text, /12hrs|24 horas|Use .*\/minhas/);
+});
+
 for (const undoCommand of ['/desfazer', '@Escalante última forma', '/desfaz ultima marcacao']) {
   test(`${undoCommand} restores the whole previous 24h booking and sends its PDF`, async () => {
     await receive('@Escalante marque @Alex dia 20 24h', [bot, alex]);

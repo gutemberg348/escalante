@@ -29,8 +29,10 @@
 .roster-position-label { color: #52677a; font-size: 12px; font-weight: 700; }
 .roster-service-type { border-radius: 5px; padding: 4px 7px; color: #314b61; background: #edf1f5; font-size: 10px; font-weight: 800; }
 .roster-service-type.is-extra { color: #a62d3b; background: #ffedf0; }
+.roster-service-type.is-colonel-extra { color: #176990; background: #dff3ff; }
 .roster-member-name { color: #233e54; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 .roster-position.is-extra .roster-member-name { color: #af283b; }
+.roster-position.is-colonel-extra .roster-member-name { color: #1972a5; }
 .roster-position.is-vacant { background: #eaf8ee; border-color: #b5dbc1; }
 .roster-position.is-vacant>strong { color: #216239; font-size: 16px; }
 .roster-position.is-locked { background: #fceced; border-color: #e9c6cb; }

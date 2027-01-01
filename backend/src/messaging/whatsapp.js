@@ -13,11 +13,12 @@ import { isUndoCommand, recordWhatsAppCommand, undoLastWhatsAppCommand } from '.
 import { applyVacationToCompetency } from '../scheduling/member-status.js';
 import { regenerateOrdinaryAssignments, previewMonthGeneration } from '../scheduling/monthly.js';
 import { capacityAfterColumnChange, saveDayColumnCapacities } from '../scheduling/column-capacity.js';
+import { edenioAssignmentLabel, edenioAssignmentSuffix, isColonelAssignment } from '../../../shared/colonel-assignment.js';
 
 export { parseNaturalChoices } from './marking-choices.js';
 
 const authDirectory = path.resolve(path.dirname(env.DATABASE_PATH), 'whatsapp-auth');
-const commandHandlerVersion = 'mentions-v17-booking-lists';
+const commandHandlerVersion = 'mentions-v18-colonel-assignment';
 const commandMonthContext = new AsyncLocalStorage();
 const connection = {
   socket: null, saveCreds: null, status: 'DISCONNECTED', qrDataUrl: null, qrIssued: false,
@@ -429,7 +430,8 @@ async function mentionedMember(socket, message, { allowMultiple = false } = {}) 
   const required = textMentions.length >= 2 || Boolean(named)
     || (withoutBotMention(body).startsWith('/') && textMentions.length > 0);
   if (!required) {
-    const written = writtenServiceTarget(normalizeMentionLabel(withoutBotMention(body)).replace(/^\/+\s*/, ''), null, null);
+    const command = withoutBotMention(body).replace(/^\/+\s*/, '');
+    const written = writtenServiceTarget(normalizeMentionLabel(parseColonelMarking(command)?.text ?? command), null, null);
     if (written.member || written.error) return { required: true, source: 'WRITTEN_NAME', targets: [], member: written.member ?? null, error: written.error ?? null };
   }
   return { required, source: required ? 'TEXT_NAME' : 'SELF', targets: [], member: named,
@@ -438,6 +440,33 @@ async function mentionedMember(socket, message, { allowMultiple = false } = {}) 
 
 const delegatedMarkingPattern = /\b(?:COLOCA|COLOCAR|COLOQUE|POE|POR|PONHA|BOTA|BOTAR|BOTE|MARCA|MARCAR|MARQUE|LANCA|LANCAR|LANCE|ESCALA|ESCALAR|INCLUA|ADICIONA|ADICIONAR|CRIA|CRIAR|CRIE)\b/;
 const isDelegatedMarkingText = (body) => delegatedMarkingPattern.test(normalizeMentionLabel(body));
+const colonelRankPattern = /(?:T\.?\s*C\.?|TEN(?:ENTE)?\.?[\s-]+(?:CEL\.?|CORONEL)|CEL\.?|CORON[EO]L)/iu.source;
+const colonelNamePattern = /ED[ÊEÉ]NIO\b/iu.source;
+const colonelActionPattern = /(?:(?:ESCALAD[OA]|COLOCAD[OA]|DESIGNAD[OA]|MARCAD[OA]|LAN[ÇC]AD[OA])\s+PELO|POR\s+(?:ORDEM|DETERMINA[ÇC][ÃA]O)\s+DO)/iu.source;
+const colonelMarkingPattern = new RegExp(`\\b${colonelActionPattern}\\s+${colonelRankPattern}(?:\\s+${colonelNamePattern})?\\b`, 'iu');
+const colonelShorthand = `(?:PELO\\s+)?${colonelRankPattern}\\s+${colonelNamePattern}`;
+// Constrain the short form to the start or parentheses. In "marcar TC Edênio",
+// the written name is still the intended recipient.
+const colonelShorthandPattern = new RegExp(`^\\s*\\/?\\s*${colonelShorthand}|\\(\\s*${colonelShorthand}\\s*\\)`, 'iu');
+
+function parseColonelMarking(value) {
+  const phrase = value.match(colonelMarkingPattern) ?? value.match(colonelShorthandPattern);
+  if (!phrase) return null;
+  let before = value.slice(0, phrase.index);
+  let after = value.slice(phrase.index + phrase[0].length);
+  if (/\(\s*$/.test(before) && /^\s*\)/.test(after)) {
+    before = before.replace(/\(\s*$/, '');
+    after = after.replace(/^\s*\)/, '');
+  }
+  const introduction = normalizeMentionLabel(before).replace(/^\/+\s*/, '');
+  const markingVerb = introduction.match(delegatedMarkingPattern);
+  if (introduction && markingVerb?.index !== 0 && !/^(?:DIAS?\b|HOJE\b|AMANHA\b|\d)/.test(introduction)) return null;
+  return {
+    text: (before + ' ' + after.replace(/^[ \t]*[:,][ \t]*/, ' ')).trim(),
+    displayPrefix: edenioAssignmentLabel
+  };
+}
+
 const delegatedRemovalActions = [
   'RETIRA', 'RETIRAR', 'RETIRE', 'TIRA', 'TIRAR', 'TIRE',
   'EXCLUI', 'EXCLUIR', 'EXCLUA', 'REMOVE', 'REMOVER', 'REMOVA',
@@ -899,7 +928,8 @@ export async function handleIncomingMessages(socket, { messages }) {
     const groupAdministrator = memberStatusRequest || undoRequest
       ? await senderIsGroupAdministrator(socket, message)
       : false;
-    const multiTargetRequest = directTarget.targets?.length > 1 && isDelegatedMarkingText(directText);
+    const colonelRequest = parseColonelMarking(directText);
+    const multiTargetRequest = !colonelRequest && directTarget.targets?.length > 1 && isDelegatedMarkingText(directText);
     const compoundReplacement = isCompoundReplacement(directText);
     const quotedCandidate = quotedMemberRequest(socket, message);
     const hasDirectMarkingRequest = directChoices.length > 0 || Boolean(directSelection.error)
@@ -907,13 +937,14 @@ export async function handleIncomingMessages(socket, { messages }) {
       || Boolean(memberStatusRequest);
     // Explicit booking verbs without a recipient refer to the sender. A
     // bare date in a reply can still delegate to the quoted participant.
-    const senderBooking = /^(?:LANCA|LANCAR|LANCE|MARCA|MARCAR|MARQUE)\b/.test(normalizeMentionLabel(directText).replace(/^\/+\s*/, ''));
+    const senderBooking = Boolean(colonelRequest)
+      || /^(?:LANCA|LANCAR|LANCE|MARCA|MARCAR|MARQUE)\b/.test(normalizeMentionLabel(directText).replace(/^\/+\s*/, ''));
     const quotedTargetIdentity = !hoursRequest && !undoRequest && !senderBooking && !isDelegatedRemovalText(directText) && !directTarget.required && hasDirectMarkingRequest && quotedCandidate
       ? await resolveMemberIdentityWithMapping(socket, quotedCandidate.key)
       : null;
     // A new command takes precedence over a quoted message. Quoting a request
     // and only calling the bot still delegates to the original author.
-    const hasDirectRequest = Boolean(hoursRequest) || directTarget.required || directChoices.length > 0 || Boolean(directSelection.error)
+    const hasDirectRequest = Boolean(hoursRequest || colonelRequest) || directTarget.required || directChoices.length > 0 || Boolean(directSelection.error)
       || directText.startsWith('/') || isDelegatedMarkingText(directText) || isDelegatedRemovalText(directText)
       || isAssignmentChangeText(directText) || Boolean(markingSchedulePlan) || Boolean(parseMarkingScheduleCommand(directText)) || Boolean(memberStatusRequest) || undoRequest;
     const quotedRequest = hasDirectRequest ? null : quotedCandidate;
@@ -1118,6 +1149,14 @@ O bot responde de cinco formas:
    *@Escalante coloque @militar dia 12 à noite*
    *@Escalante marque @militar dia 12, 24 horas*
    Para dois: *@Escalante escalar @militar1 hoje dia e @militar2 noite*
+
+Para identificar um extra escalado pelo coronel em azul:
+   *@Escalante TC Edênio @militar dia 25*
+   *@Escalante Ten Cel Edenio @militar dia 25 noite*
+   *@Escalante escalado pelo TC Edênio @militar dia 25 dia*
+   *@Escalante colocado pelo coronel Edênio @militar dia 25*
+   *@Escalante por ordem do TC Edênio @militar dia 25 noite*
+   *@Escalante marque @militar dia 25 noite (escalado pelo TC Edênio)*
 
 Para retirar somente serviços extras:
    *@Escalante retirar @militar do dia 19, dia*
@@ -1428,7 +1467,8 @@ async function executeCommand(member, rawBody, { explicitSlash = false, targetMe
   if (requiresTarget && !targetMember) return 'Não identifiquei o militar marcado. Nenhuma marcação foi feita.';
   const commandBody = rawBody.trim().replace(/^\/+/, '').trim();
   if (parseHoursRequest(commandBody)) return 'Envie */horas* para consultar todos ou */horas @militar* para consultar um militar.';
-  const decoratedRequest = extractDisplayPrefix(commandBody);
+  const colonelRequest = parseColonelMarking(commandBody);
+  const decoratedRequest = extractDisplayPrefix(colonelRequest?.text ?? commandBody);
   if (decoratedRequest.error) return decoratedRequest.error;
   const normalized = normalizeMentionLabel(decoratedRequest.text);
   const [command, argument] = normalized.split(/\s+/, 2);
@@ -1445,7 +1485,7 @@ async function executeCommand(member, rawBody, { explicitSlash = false, targetMe
     return activateCompetencyFromGroup(competencySwitch[1], member);
   }
   const pdfMonthQuery = normalized.match(/^(?:ESCALA|MES)\s+(.+)$/);
-  if (pdfMonthQuery && !targetMember) return queryCompetencyFromGroup(pdfMonthQuery[1]);
+  if (pdfMonthQuery && !targetMember && !colonelRequest) return queryCompetencyFromGroup(pdfMonthQuery[1]);
   const cancellationCode = normalized.match(/^CANCEL(?:AR|A|E)?\s+#?(\d+)\s*[.!]?$/);
   if (cancellationCode) return cancelMemberAssignment(member, cancellationCode[1]);
   const parseSelection = parseActiveMarkingRequest;
@@ -1470,6 +1510,19 @@ async function executeCommand(member, rawBody, { explicitSlash = false, targetMe
     if (request.requested) return commandMonthContext.run(request, () => executeCommand(member, request.text, {
       explicitSlash, targetMember, replacementMember, requiresTarget, groupAdministrator, panelAdministrator, actorMemberId, groupJid
     }));
+  }
+  if (colonelRequest) {
+    if (decoratedRequest.displayPrefix) return 'Informe apenas a indicação do coronel nesta marcação.';
+    const markingVerb = normalized.match(delegatedMarkingPattern);
+    const target = writtenServiceTarget(markingVerb?.index === 0 && !/^ESCALA\b/.test(normalized)
+      ? normalized : 'MARCAR ' + normalized.replace(/^ESCALA\b/, ''), targetMember, member);
+    if (target.error) return target.error;
+    const parsed = parseSelection(decoratedRequest.text);
+    if (parsed.error) return parsed.error;
+    if (!parsed.choices.length) return 'Informe o dia e o turno. Exemplo: *@Escalante escalado pelo TC Edênio @militar dia 25 noite*.';
+    const result = await assignNaturalChoices(target.member, parsed.choices, { displayPrefix: colonelRequest.displayPrefix });
+    const heading = `*${target.member.rank} ${target.member.operational_name}${edenioAssignmentSuffix}*`;
+    return result?.type === 'TEXT' ? { ...result, text: `${heading}\n\n${result.text}` } : `${heading}\n\n${result}`;
   }
   if (isCompoundReplacement(normalized)) {
     const tail = normalized.match(replacementTailPattern);
@@ -1638,7 +1691,10 @@ async function executeCommand(member, rawBody, { explicitSlash = false, targetMe
     const choices = parsed.choices;
     if (choices.length) return assignNaturalChoices(member, choices, { displayPrefix: decoratedRequest.displayPrefix });
     const result = assignMemberToSlot(member, selection);
-    return result.startsWith('Marcação confirmada') ? resultWithNextTurn(member, result) : result;
+    if (result.error) return result.error;
+    const label = bookingDayLabel(dayjs(result.slot.service_date).date(), result.slot.period);
+    const confirmation = `${label} — confirmado.\nHoras no mês: ${hourSummary(result.markedHours, result.hourLimit)}\nProtocolo: ${result.protocol}`;
+    return resultWithNextTurn(member, confirmation);
   }
   if (delegatedSelection.error) return delegatedSelection.error;
   const choices = delegatedSelection.choices;
@@ -2313,6 +2369,11 @@ function removeExtraNaturalChoices(targetMember, choices, requestedBy) {
 }
 
 
+function bookingDayLabel(day, period = null) {
+  const label = `Dia ${String(day).padStart(2, '0')}`;
+  return period ? `*${label} ${periodLabel(period).toLowerCase()} 12hrs*` : `*${label}*`;
+}
+
 async function assignNaturalChoices(member, choices, { displayPrefix = null } = {}) {
   const competency = activeCompetency();
   if (!competency) return 'Não há uma competência ativa para marcação.';
@@ -2328,26 +2389,29 @@ async function assignNaturalChoices(member, choices, { displayPrefix = null } = 
     const daySlots = rows.filter((row) => Number(dayjs(row.service_date).format('D')) === choice.day);
     if (isFullDay && member.unit_type === 'CICC') {
       const result = assignFullDayWithBasePreference(member, daySlots, displayPrefix);
-      const label = String(choice.day).padStart(2, '0');
+      const label = bookingDayLabel(choice.day);
       if (result.error) {
-        responses.push(`${label}: ${result.error}`);
+        responses.push(`${label} — ${result.error}`);
       } else {
         confirmed = confirmed || result.created > 0;
-        responses.push(`${label}: 24 horas confirmado.${result.replaced > 0 ? ' Marcação parcial anterior substituída.' : ''}`);
+        responses.push(`${label} — confirmado.${result.replaced > 0 ? ' Marcação parcial anterior substituída.' : ''}`);
       }
       continue;
     }
+    const turnResponses = [];
+    let confirmedTurns = 0;
     for (const period of choice.periods) {
       const slot = daySlots.find((row) => row.period === period);
-      const label = `${String(choice.day).padStart(2, '0')} ${period === 'DIURNO' ? 'dia' : 'noite'}`;
-      if (!slot) { responses.push(`${label}: não existe nesta competência.`); continue; }
-      const result = assignMemberToSlot(member, slot.id, displayPrefix);
-      if (result.startsWith('Marcação confirmada')) confirmed = true;
-      responses.push(result.startsWith('Marcação confirmada') ? `${label}: confirmado.` : `${label}: ${result}`);
+      const label = bookingDayLabel(choice.day, period);
+      const result = slot ? assignMemberToSlot(member, slot.id, displayPrefix) : { error: 'não existe nesta competência.' };
+      if (!result.error) confirmedTurns += 1;
+      confirmed = confirmed || Boolean(result.protocol);
+      turnResponses.push(`${label} — ${result.error ?? 'confirmado.'}`);
     }
+    if (isFullDay && confirmedTurns === 2) responses.push(`${bookingDayLabel(choice.day)} — confirmado.`);
+    else responses.push(...turnResponses);
   }
-  const monthSelector = `${String(competency.month).padStart(2, '0')}/${competency.year}`;
-  const message = `*RESULTADO DA MARCAÇÃO*\n*Mês: ${competency.name}*\n\n${responses.join('\n')}\n\nUse */minhas ${monthSelector}* para conferir ou */escala ${monthSelector}* para receber o PDF.`;
+  const message = `*RESULTADO DA MARCAÇÃO*\n*Mês: ${competency.name}*\n\n${responses.join('\n')}`;
   return confirmed ? await resultWithNextTurn(member, message) : message;
 }
 
@@ -2475,6 +2539,15 @@ function hourSummary(markedHours, hourLimit) {
   return hourLimit === null ? 'Não contabilizadas (sem limite)' : `${markedHours}h / ${hourLimit}h`;
 }
 
+function saveColonelObservation(assignment, displayPrefix) {
+  if (assignment.display_prefix === displayPrefix) return;
+  db.prepare('UPDATE assignments SET display_prefix=?,updated_at=? WHERE id=?')
+    .run(displayPrefix, now(), assignment.id);
+  audit({ memberId: assignment.member_id, action: 'BOT_SERVICE_ANNOTATION', entityType: 'ASSIGNMENT', entityId: assignment.id,
+    before: assignment, after: db.prepare('SELECT * FROM assignments WHERE id=?').get(assignment.id),
+    reason: displayPrefix });
+}
+
 function assignFullDayWithBasePreference(member, rawSlots, displayPrefix = null) {
   if (!eligible(member)) return { error: 'Sua situação atual não permite marcação.' };
   const waitingMessage = markingRoundWaitingMessage();
@@ -2492,6 +2565,16 @@ function assignFullDayWithBasePreference(member, rawSlots, displayPrefix = null)
 
     const ownAssignments = detailedSlots.map((slot) => db.prepare(`SELECT * FROM assignments
       WHERE service_slot_id=? AND member_id=? AND status='CONFIRMED'`).get(slot.id, member.id));
+    const colonelBooking = isColonelAssignment('EXTRAORDINARY', displayPrefix);
+    if (colonelBooking) {
+      if (ownAssignments.some((assignment) => assignment?.service_type === 'ORDINARY')) {
+        return { error: 'a indicação do coronel vale somente para serviços extras.' };
+      }
+      if (ownAssignments.every(Boolean)) {
+        for (const assignment of ownAssignments) saveColonelObservation(assignment, displayPrefix);
+        return { created: 0, replaced: 0 };
+      }
+    }
 
     for (const slot of detailedSlots) {
       const unavailable = db.prepare(`SELECT 1 FROM unavailabilities
@@ -2520,6 +2603,7 @@ function assignFullDayWithBasePreference(member, rawSlots, displayPrefix = null)
       const occupants = detailedSlots.map((slot) => assignmentsBySlot.get(slot.id).find((assignment) => assignment.position_number === position) ?? null);
       const replaceable = occupants.every((occupant, slotIndex) => {
         if (!occupant || occupant.member_id === member.id) return true;
+        if (colonelBooking && occupant.service_type !== 'EXTRAORDINARY') return false;
         if (occupant.unit_type !== 'CICC') return false;
         const oppositeSlot = detailedSlots[slotIndex === 0 ? 1 : 0];
         const hasOtherHalf = db.prepare(`SELECT 1 FROM assignments
@@ -2555,8 +2639,12 @@ function assignFullDayWithBasePreference(member, rawSlots, displayPrefix = null)
 
     const stamp = now();
     let inserted = 0;
-    for (const slot of detailedSlots) {
-      if (ownAssignments.find((assignment) => assignment?.service_slot_id === slot.id)) continue;
+    for (const [index, slot] of detailedSlots.entries()) {
+      const existing = ownAssignments[index];
+      if (existing) {
+        if (colonelBooking) saveColonelObservation(existing, displayPrefix);
+        continue;
+      }
       const protocol = `BOT-24H-${Date.now()}-${member.id}-${slot.id}`;
       db.prepare(`INSERT INTO assignments
         (service_slot_id,position_number,member_id,service_type,status,display_prefix,protocol,confirmed_at,created_at,updated_at)
@@ -2577,16 +2665,25 @@ function assignFullDayWithBasePreference(member, rawSlots, displayPrefix = null)
 
 function assignMemberToSlot(member, rawSlotId, displayPrefix = null) {
   const slotId = Number(rawSlotId);
-  if (!Number.isInteger(slotId) || slotId < 1) return 'Informe os dias desejados. Exemplo: /marcar 04; 05 noite';
-  if (!eligible(member)) return 'Sua situação atual não permite marcação. Consulte STATUS ou fale com o escalante.';
+  if (!Number.isInteger(slotId) || slotId < 1) return { error: 'Informe os dias desejados. Exemplo: /marcar 04; 05 noite' };
+  if (!eligible(member)) return { error: 'Sua situação atual não permite marcação. Consulte STATUS ou fale com o escalante.' };
   const waitingMessage = markingRoundWaitingMessage();
-  if (waitingMessage) return waitingMessage;
+  if (waitingMessage) return { error: waitingMessage };
   const turn = currentMarkingTurn();
-  if (turn && dayjs(turn.deadline_at).isBefore(dayjs())) return `O prazo da vez de *${turn.rank} ${turn.operational_name}* encerrou em ${dayjs(turn.deadline_at).format('DD/MM [às] HH:mm')}. Aguarde o escalante abrir a próxima vez.`;
-  if (turn && turn.member_id !== member.id) return `A vez de marcação é de *${turn.rank} ${turn.operational_name}* até ${dayjs(turn.deadline_at).format('DD/MM [às] HH:mm')}. Aguarde a sua vez.`;
-  const result = db.transaction(() => {
+  if (turn && dayjs(turn.deadline_at).isBefore(dayjs())) return { error: `O prazo da vez de *${turn.rank} ${turn.operational_name}* encerrou em ${dayjs(turn.deadline_at).format('DD/MM [às] HH:mm')}. Aguarde o escalante abrir a próxima vez.` };
+  if (turn && turn.member_id !== member.id) return { error: `A vez de marcação é de *${turn.rank} ${turn.operational_name}* até ${dayjs(turn.deadline_at).format('DD/MM [às] HH:mm')}. Aguarde a sua vez.` };
+  return db.transaction(() => {
     const slot = db.prepare(`SELECT s.*,COUNT(a.id) AS confirmed_count FROM service_slots s LEFT JOIN assignments a ON a.service_slot_id=s.id AND a.status='CONFIRMED' WHERE s.id=? GROUP BY s.id`).get(slotId);
-    if (!slot || slot.status !== 'OPEN' || slot.homologated_at || slot.confirmed_count >= slot.current_capacity) return { error: 'Esta vaga não está mais disponível.' };
+    if (!slot || slot.status !== 'OPEN' || slot.homologated_at) return { error: 'Esta vaga não está mais disponível.' };
+    const existing = db.prepare("SELECT * FROM assignments WHERE service_slot_id=? AND member_id=? AND status='CONFIRMED'").get(slot.id, member.id);
+    const colonelBooking = isColonelAssignment('EXTRAORDINARY', displayPrefix);
+    if (colonelBooking && existing) {
+      if (slot.service_date < dayjs().format('YYYY-MM-DD')) return { error: 'Não é possível alterar um horário já iniciado.' };
+      if (existing.service_type !== 'EXTRAORDINARY') return { error: 'A indicação do coronel vale somente para serviços extras.' };
+      saveColonelObservation(existing, displayPrefix);
+      return { slot };
+    }
+    if (slot.confirmed_count >= slot.current_capacity) return { error: 'Esta vaga não está mais disponível.' };
     if (slot.service_date < dayjs().format('YYYY-MM-DD')) return { error: 'Não é possível marcar um horário já iniciado.' };
     const competency = db.prepare('SELECT current_hour_limit FROM competencies WHERE id=?').get(slot.competency_id);
     const markedHours = Number(db.prepare(`SELECT COUNT(a.id)*12 AS hours FROM assignments a JOIN service_slots s ON s.id=a.service_slot_id
@@ -2596,7 +2693,6 @@ function assignMemberToSlot(member, rawSlotId, displayPrefix = null) {
     // O limite é somente um alerta administrativo neste momento: nunca bloqueia a marcação pelo WhatsApp.
     const unavailable = db.prepare(`SELECT 1 FROM unavailabilities WHERE member_id=? AND status='ACTIVE' AND starts_at<=? AND ends_at>=? LIMIT 1`).get(member.id, slot.ends_at, slot.starts_at);
     if (unavailable) return { error: 'Você possui uma indisponibilidade para esta data.' };
-    const existing = db.prepare(`SELECT 1 FROM assignments WHERE service_slot_id=? AND member_id=? AND status='CONFIRMED'`).get(slot.id, member.id);
     if (existing) return { error: 'Você já está marcado neste horário.' };
     const occupiedPositions = new Set(db.prepare(`SELECT position_number FROM assignments
       WHERE service_slot_id=? AND status='CONFIRMED'`).all(slot.id).map((item) => Number(item.position_number)));
@@ -2608,8 +2704,6 @@ function assignMemberToSlot(member, rawSlotId, displayPrefix = null) {
     audit({ memberId: member.id, action: 'BOT_ASSIGNMENT', entityType: 'ASSIGNMENT', entityId: protocol, after: { slotId: slot.id, position }, reason: 'Marcação por WhatsApp' });
     return { slot, protocol, markedHours: markedHours + 12, hourLimit };
   })();
-  if (result.error) return result.error;
-  return `Marcação confirmada.\n${dayjs(result.slot.service_date).format('DD/MM/YYYY')} — ${periodLabel(result.slot.period)} — 12h\nHoras no mês: ${hourSummary(result.markedHours, result.hourLimit)}\nProtocolo: ${result.protocol}`;
 }
 
 function cancelMemberAssignment(member, rawSlotId) {

@@ -14,6 +14,20 @@ const commandGroups = [
     ]
   },
   {
+    title: 'Extra escalado pelo coronel',
+    description: 'O nome aparece em azul com “(escalado pelo TC Edênio)” no painel e no PDF. Se o extra já existir, a indicação fica na observação da mesma vaga.',
+    examples: [
+      ['Forma curta', '@Escalante TC Edênio @Militar1 dia 25'],
+      ['Outra forma curta', '@Escalante Ten Cel Edenio @Militar1 dia 25 noite'],
+      ['Com barra', '/coronel Edênio @Militar1 dia 25 dia'],
+      ['Um turno', '@Escalante escalado pelo TC Edênio @Militar1 dia 25 dia'],
+      ['Dia completo', '@Escalante colocado pelo coronel Edênio @Militar1 dia 25'],
+      ['Por ordem do coronel', '@Escalante por ordem do TC Edênio @Militar1 dia 25 noite'],
+      ['Indicação no fim', '@Escalante marque @Militar1 dia 25 noite (TC Edênio)'],
+      ['Em outro mês', '/escalado pelo TC Edênio @Militar1 dia 25 no mês que vem']
+    ]
+  },
+  {
     title: 'Retirar, excluir ou cancelar extra',
     description: 'Sem marcar outro militar, o bot retira seu próprio extra. Se informar só o dia, retira os extras dos dois turnos daquela data.',
     examples: [

@@ -105,6 +105,30 @@ Também pode marcar dois militares na mesma mensagem:
    @Escalante escalar @Militar1 hoje dia e @Militar2 noite
 
 
+EXTRA ESCALADO PELO CORONEL
+--------------------------
+
+   @Escalante TC Edênio @Militar dia 25
+   @Escalante Ten Cel Edenio @Militar dia 25 noite
+   @Escalante pelo coronel Edênio @Militar dia 25 dia
+   /coronel Edênio @Militar dia 25 dia
+   @Escalante escalado pelo TC Edênio @Militar dia 25 dia
+   @Escalante colocado pelo coronel Edênio @Militar dia 25
+   @Escalante designado pelo tenente-coronel Edênio @Militar dia 25 noite
+   @Escalante por ordem do TC Edênio @Militar dia 25 noite
+   @Escalante marque @Militar dia 25 noite (TC Edênio)
+   @Escalante marque @Militar dia 25 noite (escalado pelo TC Edênio)
+   /escalado pelo TC Edênio @Militar dia 25 no mês que vem
+
+Aceita "coronol", "Cel", "Ten Cel", e o nome "Edenio" sem acento.
+Sem indicar outro militar, o pedido é para quem enviou o comando.
+O nome fica azul no painel e no PDF, seguido de (escalado pelo TC Edênio).
+O serviço conta como extra.
+Para extras já marcados, a indicação substitui a observação na mesma vaga.
+A confirmação mostra "Dia 25 dia 12hrs" ou "Dia 25 noite 12hrs" em negrito.
+Para o dia completo, mostra apenas "Dia 25" em negrito.
+
+
 3. FORMAS DE INFORMAR DIA E TURNO
 ---------------------------------
 
